@@ -4,17 +4,39 @@ A standalone Flutter/Dart (Windows desktop) application for viewing, and eventua
 maintaining, a schema diagram of an installation's entities: rounded domain panels
 containing entity boxes, joined by relationship lines.
 
-## Status: static prototype
+## Status: domain box editor (v0)
 
-The current build only **renders** one hard-coded schema on a canvas. It was derived
-from a "Data Model Overview" reference screenshot and is laid out one-to-one with it.
+The app opens on an **empty grid canvas** where domain boxes can be created and
+edited. Entities, arrows and JSON open/save are not built yet.
 
-Not implemented yet (deliberately deferred):
-- Toolbox, add/move/resize/rename/delete of panels, boxes and arrows
-- Pan/zoom, selection, undo/redo
-- JSON open/save (JSON is the intended persistence format)
-- Export (PNG/SVG/PDF)
-- State management (Riverpod was the tentative choice)
+Built:
+- **Grid canvas:** starts at 10 x 10; Columns (X) and Rows (Y) are set independently
+  from the top toolbar (`-` / `+` or a typed value, min 1, max 50). The grid stretches
+  to fill the window with a 16 px margin, so cells are rectangles. Growing is always
+  allowed; shrinking is allowed only when the last column/row is empty (the `-` button
+  is disabled with a tooltip, and a typed smaller value snaps to the smallest allowed).
+  Shrinking never moves boxes.
+- **Domain boxes** are stored in grid units (col, row, w, h in cells). "Add domain"
+  places a 3 x 2 box in the first free spot and selects it.
+- **Move:** drag the box body; snaps to cells, cannot overlap another box or leave the
+  grid. **Resize:** 8 handles (4 corners, 4 edge midpoints) on the selected box, same
+  rules, minimum 1 x 1 cell.
+- **Mini-menu** above the selected box (flips below near the top): title field, 8 color
+  swatches, delete. Double-click a box to jump to the title field. Click empty canvas to
+  deselect. Color styles the title text, a 3 px top accent line and the selection ring.
+
+Decisions taken when building (these were open questions; change them if wrong):
+color = title + top accent line; fixed 8-color palette (no full picker); overlap is
+blocked; grid maximum 50.
+
+Not built yet (deferred):
+- Entities, relationship arrows, and a toolbox for them
+- JSON open/save (JSON is the intended persistence format; see docs/SCHEMA.md)
+- Undo/redo, keyboard shortcuts (e.g. Delete key), pan/zoom, export (PNG/SVG/PDF)
+- Riverpod or other state management (a plain `ChangeNotifier` is used for now)
+
+The earlier static prototype (the reference screenshot drawn one-to-one) is still in
+`lib/schema/` but is no longer shown by the app.
 
 ## Run
 
@@ -30,14 +52,17 @@ See [docs/SCHEMA.md](docs/SCHEMA.md) for the meta-model, the full seed content
 
 ## Structure
 
-- `lib/schema/models.dart` - schema model: `Domain` (panel), `Entity` (box),
-  `Relationship` (line), `Timebox` (rotated bracket label), `SchemaModel`.
-- `lib/schema/schema_data.dart` - the seed schema, in the reference image's pixel
-  space (~1260 x 742). Each entity has a left `x` and vertical centre `cy`; its width
-  is derived from its label.
-- `lib/schema/schema_painter.dart` - `CustomPainter` that draws a `SchemaModel`,
-  scaled uniformly to fit the window.
-- `lib/main.dart` - app shell showing the canvas full-window.
+- `lib/main.dart` - app shell; opens `EditorPage`.
+- `lib/editor/editor_controller.dart` - `ChangeNotifier` holding grid size, boxes and
+  selection; all rules (bounds, overlap, shrink-only-when-empty) live here.
+- `lib/editor/domain_box.dart` - immutable `DomainBox` (grid units, title, color).
+- `lib/editor/palette.dart` - the fixed color palette.
+- `lib/editor/editor_page.dart` - toolbar (grid steppers, Add domain).
+- `lib/editor/canvas_view.dart` - grid painter, box widgets, resize handles, mini-menu.
+- `lib/schema/` - the earlier static prototype: `models.dart` (Domain, Entity,
+  Relationship, Timebox), `schema_data.dart` (seed schema from the reference image, in
+  its ~1260 x 742 pixel space), `schema_painter.dart` (CustomPainter).
+- `test/widget_test.dart` - controller rules, widget and gesture tests, seed-data checks.
 
 ## Design notes
 
