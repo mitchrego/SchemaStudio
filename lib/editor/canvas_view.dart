@@ -320,7 +320,12 @@ class _CanvasViewState extends State<CanvasView> {
                     _c.select(null);
                   },
                   child: CustomPaint(
-                    painter: _GridPainter(grid, _c.cols, _c.rows),
+                    painter: _GridPainter(
+                      grid,
+                      _c.cols,
+                      _c.rows,
+                      _c.gridVisible,
+                    ),
                   ),
                 ),
               ),
@@ -1106,15 +1111,17 @@ class _MiniMenuState extends State<_MiniMenu> {
 // --------------------------------------------------------------------- grid
 
 class _GridPainter extends CustomPainter {
-  _GridPainter(this.grid, this.cols, this.rows);
+  _GridPainter(this.grid, this.cols, this.rows, this.showLines);
 
   final Rect grid;
   final int cols;
   final int rows;
+  final bool showLines;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(grid, Paint()..color = const Color(0xFFFAFAFD));
+    if (!showLines) return;
     final p = Paint()
       ..color = _gridLine
       ..strokeWidth = 1;
@@ -1130,5 +1137,8 @@ class _GridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GridPainter old) =>
-      old.grid != grid || old.cols != cols || old.rows != rows;
+      old.grid != grid ||
+      old.cols != cols ||
+      old.rows != rows ||
+      old.showLines != showLines;
 }

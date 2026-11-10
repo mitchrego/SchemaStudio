@@ -47,6 +47,16 @@ class EditorController extends ChangeNotifier {
   final List<EntityBox> _entities = [];
   final List<ArrowLink> _links = [];
 
+  bool _gridVisible = true;
+
+  /// Whether the canvas draws its grid lines. Turned off while exporting a PNG.
+  bool get gridVisible => _gridVisible;
+  set gridVisible(bool v) {
+    if (_gridVisible == v) return;
+    _gridVisible = v;
+    notifyListeners();
+  }
+
   int get cols => _cols;
   int get rows => _rows;
   List<DomainBox> get boxes => List.unmodifiable(_boxes);
@@ -76,12 +86,12 @@ class EditorController extends ChangeNotifier {
 
   /// Everything that gets saved (selection and tool are not part of it).
   DiagramData snapshot() => DiagramData(
-        cols: _cols,
-        rows: _rows,
-        boxes: List.of(_boxes),
-        entities: List.of(_entities),
-        links: List.of(_links),
-      );
+    cols: _cols,
+    rows: _rows,
+    boxes: List.of(_boxes),
+    entities: List.of(_entities),
+    links: List.of(_links),
+  );
 
   /// Replaces the whole diagram with [d] (already validated by
   /// [parseDiagram]) and resets selection, tool and id counters.
@@ -122,8 +132,10 @@ class EditorController extends ChangeNotifier {
   // ------------------------------------------------------------------ grid
 
   /// Smallest column / row count that still contains every box.
-  int get _minCols => _boxes.fold(minGrid, (m, b) => b.col + b.w > m ? b.col + b.w : m);
-  int get _minRows => _boxes.fold(minGrid, (m, b) => b.row + b.h > m ? b.row + b.h : m);
+  int get _minCols =>
+      _boxes.fold(minGrid, (m, b) => b.col + b.w > m ? b.col + b.w : m);
+  int get _minRows =>
+      _boxes.fold(minGrid, (m, b) => b.row + b.h > m ? b.row + b.h : m);
 
   /// Why the last column cannot be removed, or null if it can.
   String? get colsShrinkBlocked {
@@ -191,15 +203,17 @@ class EditorController extends ChangeNotifier {
       for (var c = 0; c + w <= _cols; c++) {
         if (fits(c, r, w, h)) {
           final id = 'domain_$_nextId';
-          _boxes.add(DomainBox(
-            id: id,
-            col: c,
-            row: r,
-            w: w,
-            h: h,
-            title: 'Domain $_nextId',
-            color: domainPalette.first,
-          ));
+          _boxes.add(
+            DomainBox(
+              id: id,
+              col: c,
+              row: r,
+              w: w,
+              h: h,
+              title: 'Domain $_nextId',
+              color: domainPalette.first,
+            ),
+          );
           _nextId++;
           _tool = EditorTool.select;
           _selectedEntityId = null;
@@ -242,7 +256,10 @@ class EditorController extends ChangeNotifier {
 
   /// Deletes a domain together with its entity boxes and their arrows.
   void remove(String id) {
-    final gone = _entities.where((e) => e.domainId == id).map((e) => e.id).toSet();
+    final gone = _entities
+        .where((e) => e.domainId == id)
+        .map((e) => e.id)
+        .toSet();
     _entities.removeWhere((e) => gone.contains(e.id));
     _links.removeWhere((l) => gone.contains(l.from) || gone.contains(l.to));
     _boxes.removeWhere((b) => b.id == id);
@@ -285,13 +302,15 @@ class EditorController extends ChangeNotifier {
     if (!_boxes.any((b) => b.id == domainId)) return;
     final n = _entities.where((e) => e.domainId == domainId).length;
     final id = 'entity_$_nextEntityId';
-    _entities.add(EntityBox(
-      id: id,
-      domainId: domainId,
-      label: 'Entity $_nextEntityId',
-      fx: (0.05 + 0.15 * (n % 6)).clamp(0.0, 1.0),
-      fy: (0.1 + 0.22 * (n % 4)).clamp(0.0, 1.0),
-    ));
+    _entities.add(
+      EntityBox(
+        id: id,
+        domainId: domainId,
+        label: 'Entity $_nextEntityId',
+        fx: (0.05 + 0.15 * (n % 6)).clamp(0.0, 1.0),
+        fy: (0.1 + 0.22 * (n % 4)).clamp(0.0, 1.0),
+      ),
+    );
     _nextEntityId++;
     _selectedId = null;
     _selectedLinkId = null;
@@ -378,7 +397,9 @@ class EditorController extends ChangeNotifier {
   LinkKind get newLinkKind => _newLinkKind;
 
   bool get hasSelection =>
-      _selectedId != null || _selectedEntityId != null || _selectedLinkId != null;
+      _selectedId != null ||
+      _selectedEntityId != null ||
+      _selectedLinkId != null;
 
   /// Switches tool. Leaving the select tool clears the selection so no
   /// context menu or handles linger.
@@ -434,13 +455,15 @@ class EditorController extends ChangeNotifier {
   void placeEntityAt(String domainId, double fx, double fy) {
     if (!_boxes.any((b) => b.id == domainId)) return;
     final id = 'entity_$_nextEntityId';
-    _entities.add(EntityBox(
-      id: id,
-      domainId: domainId,
-      label: nextEntityLabel,
-      fx: fx.clamp(0.0, 1.0).toDouble(),
-      fy: fy.clamp(0.0, 1.0).toDouble(),
-    ));
+    _entities.add(
+      EntityBox(
+        id: id,
+        domainId: domainId,
+        label: nextEntityLabel,
+        fx: fx.clamp(0.0, 1.0).toDouble(),
+        fy: fy.clamp(0.0, 1.0).toDouble(),
+      ),
+    );
     _nextEntityId++;
     _tool = EditorTool.select;
     _selectedId = null;
@@ -456,9 +479,9 @@ class EditorController extends ChangeNotifier {
     final from = _linkFromId;
     if (from == null || from == toId || entityById(toId) == null) return;
     var link = _links.cast<ArrowLink?>().firstWhere(
-          (l) => l!.from == from && l.to == toId,
-          orElse: () => null,
-        );
+      (l) => l!.from == from && l.to == toId,
+      orElse: () => null,
+    );
     if (link == null) {
       link = ArrowLink(
         id: 'link_$_nextLinkId',

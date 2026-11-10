@@ -78,67 +78,83 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   Future<void> _save() => _guarded(() async {
-        final path = await saveDiagramJson(_controller.snapshot(),
-            suggestedName: _baseName);
-        if (path == null) return;
-        _baseName = stemOf(path);
-        _toast('Saved $path');
-      });
+    final path = await saveDiagramJson(
+      _controller.snapshot(),
+      suggestedName: _baseName,
+    );
+    if (path == null) return;
+    _baseName = stemOf(path);
+    _toast('Saved $path');
+  });
 
   Future<void> _open() => _guarded(() async {
-        if (_controller.boxes.isNotEmpty) {
-          final ok = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text('Open a diagram?'),
-              content: const Text(
-                  'This replaces the current diagram. Unsaved changes are lost.'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Replace'),
-                ),
-              ],
+    if (_controller.boxes.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Open a diagram?'),
+          content: const Text(
+            'This replaces the current diagram. Unsaved changes are lost.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
             ),
-          );
-          if (ok != true) return;
-        }
-        final opened = await openDiagramJson();
-        if (opened == null) return;
-        _controller.replaceDiagram(opened.data);
-        _baseName = stemOf(opened.path);
-        _toast('Opened ${opened.path}');
-      });
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Replace'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    final opened = await openDiagramJson();
+    if (opened == null) return;
+    _controller.replaceDiagram(opened.data);
+    _baseName = stemOf(opened.path);
+    _toast('Opened ${opened.path}');
+  });
 
   Future<void> _exportPng() => _guarded(() async {
-        // Capture the canvas as shown, without selection handles or menus.
-        FocusManager.instance.primaryFocus?.unfocus();
-        _controller
-          ..setTool(EditorTool.select)
-          ..select(null);
-        await WidgetsBinding.instance.endOfFrame;
-        final boundary = _canvasKey.currentContext?.findRenderObject()
-            as RenderRepaintBoundary?;
-        if (boundary == null) throw StateError('canvas not ready');
-        final image = await boundary.toImage(pixelRatio: 2);
-        final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        image.dispose();
-        if (data == null) throw StateError('could not encode PNG');
-        final path = await savePng(data.buffer.asUint8List(),
-            suggestedName: _baseName);
-        if (path == null) return;
-        _toast('Exported $path');
-      });
+    // Capture the canvas as shown, without selection handles or menus.
+    FocusManager.instance.primaryFocus?.unfocus();
+    _controller
+      ..setTool(EditorTool.select)
+      ..select(null);
+    // Grid lines are an editing aid, so they are left out of the image.
+    _controller.gridVisible = false;
+    final ui.Image image;
+    final ByteData? data;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      final boundary =
+          _canvasKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
+      if (boundary == null) throw StateError('canvas not ready');
+      image = await boundary.toImage(pixelRatio: 2);
+      data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+    } finally {
+      _controller.gridVisible = true;
+    }
+    if (data == null) throw StateError('could not encode PNG');
+    final path = await savePng(
+      data.buffer.asUint8List(),
+      suggestedName: _baseName,
+    );
+    if (path == null) return;
+    _toast('Exported $path');
+  });
 
   void _addDomain() {
     if (!_controller.addDomain()) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('No free space: enlarge the grid or remove a domain.'),
-      ));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No free space: enlarge the grid or remove a domain.'),
+        ),
+      );
     }
   }
 
@@ -155,43 +171,47 @@ class _EditorPageState extends State<EditorPage> {
             onExportPng: _exportPng,
           ),
           Expanded(
-            child: LayoutBuilder(builder: (context, cons) {
-              final maxX =
-                  (cons.maxWidth - toolboxWidth).clamp(0.0, double.infinity);
-              final maxY = (cons.maxHeight - 340).clamp(0.0, double.infinity);
-              final pos = _toolboxPos ?? Offset(maxX - 24, 24);
-              final shown = Offset(
-                pos.dx.clamp(0.0, maxX).toDouble(),
-                pos.dy.clamp(0.0, maxY).toDouble(),
-              );
-              void drag(Offset d) => setState(() => _toolboxPos = shown + d);
+            child: LayoutBuilder(
+              builder: (context, cons) {
+                final maxX = (cons.maxWidth - toolboxWidth).clamp(
+                  0.0,
+                  double.infinity,
+                );
+                final maxY = (cons.maxHeight - 340).clamp(0.0, double.infinity);
+                final pos = _toolboxPos ?? Offset(maxX - 24, 24);
+                final shown = Offset(
+                  pos.dx.clamp(0.0, maxX).toDouble(),
+                  pos.dy.clamp(0.0, maxY).toDouble(),
+                );
+                void drag(Offset d) => setState(() => _toolboxPos = shown + d);
 
-              return Stack(
-                children: [
-                  Positioned.fill(
-                    child: RepaintBoundary(
-                      key: _canvasKey,
-                      child: ColoredBox(
-                        color: const Color(0xFFF4F4F8),
-                        child: CanvasView(controller: _controller),
+                return Stack(
+                  children: [
+                    Positioned.fill(
+                      child: RepaintBoundary(
+                        key: _canvasKey,
+                        child: ColoredBox(
+                          color: const Color(0xFFF4F4F8),
+                          child: CanvasView(controller: _controller),
+                        ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: shown.dx,
-                    top: shown.dy,
-                    child: ListenableBuilder(
-                      listenable: _controller,
-                      builder: (context, _) => Toolbox(
-                        controller: _controller,
-                        onAddDomain: _addDomain,
-                        onDrag: drag,
+                    Positioned(
+                      left: shown.dx,
+                      top: shown.dy,
+                      child: ListenableBuilder(
+                        listenable: _controller,
+                        builder: (context, _) => Toolbox(
+                          controller: _controller,
+                          onAddDomain: _addDomain,
+                          onDrag: drag,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              );
-            }),
+                  ],
+                );
+              },
+            ),
           ),
         ],
       ),
@@ -351,8 +371,9 @@ class _NumberField extends StatefulWidget {
 }
 
 class _NumberFieldState extends State<_NumberField> {
-  late final TextEditingController _text =
-      TextEditingController(text: '${widget.value}');
+  late final TextEditingController _text = TextEditingController(
+    text: '${widget.value}',
+  );
   final FocusNode _focus = FocusNode();
 
   @override
