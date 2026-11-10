@@ -89,10 +89,41 @@ class _CanvasViewState extends State<CanvasView> {
 
   EditorController get _c => widget.controller;
 
+  int _entityCount = 0;
+  int _domainCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _entityCount = _c.entities.length;
+    _domainCount = _c.boxes.length;
+    _c.addListener(_onControllerChanged);
+  }
+
   @override
   void dispose() {
+    _c.removeListener(_onControllerChanged);
     _titleFocus.dispose();
     super.dispose();
+  }
+
+  /// A newly added box (entity or domain) opens its edit popup straight away.
+  /// Set before the builder rebuilds, so no extra setState is needed.
+  void _onControllerChanged() {
+    final entityAdded = _c.entities.length > _entityCount;
+    final domainAdded = _c.boxes.length > _domainCount;
+    _entityCount = _c.entities.length;
+    _domainCount = _c.boxes.length;
+    final e = _c.selectedEntity;
+    final d = _c.selected;
+    if (entityAdded && e != null) {
+      _menuKey = 'e:${e.id}';
+    } else if (domainAdded && d != null) {
+      _menuKey = 'd:${d.id}';
+    } else {
+      return;
+    }
+    _requestTitleFocus();
   }
 
   void _beginDrag(DomainBox b) {
@@ -129,7 +160,48 @@ class _CanvasViewState extends State<CanvasView> {
     if (ax > 0) r = _clampInt(r + dc, l + 1, _c.cols);
     if (ay < 0) t = _clampInt(t + dr, 0, b - 1);
     if (ay > 0) b = _clampInt(b + dr, t + 1, _c.rows);
-    _c.tryPlace(s.id, l, t, r - l, b - t);
+    DomainBox? before;
+    for (final x in _c.boxes) {
+      if (x.id == s.id) before = x;
+    }
+    if (_c.tryPlace(s.id, l, t, r - l, b - t) && before != null) {
+      _keepEntitiesInPlace(before, cw, ch);
+    }
+  }
+
+  /// Resizing a domain must not shuffle the boxes inside it. Entity positions
+  /// are stored as fractions of the domain's free space, so after the shape
+  /// changes they are recomputed to keep each box at the same spot on screen
+  /// (only squeezed in when the new domain no longer has room for it).
+  void _keepEntitiesInPlace(DomainBox before, double cw, double ch) {
+    DomainBox? after;
+    for (final x in _c.boxes) {
+      if (x.id == before.id) after = x;
+    }
+    if (after == null) return;
+    Rect rectOf(DomainBox b) => Rect.fromLTWH(
+      _margin + b.col * cw,
+      _margin + b.row * ch,
+      b.w * cw,
+      b.h * ch,
+    ).deflate(_gutter);
+    final oldDomain = rectOf(before);
+    final newDomain = rectOf(after);
+    if (oldDomain == newDomain) return;
+    for (final e in List.of(_c.entities)) {
+      if (e.domainId != before.id) continue;
+      final old = _entityRect(oldDomain, e);
+      final range = _entityRange(newDomain, _entityWidth(e.label, newDomain));
+      _c.moveEntity(
+        e.id,
+        range.width > 0
+            ? (old.left - newDomain.left - _entPad) / range.width
+            : 0,
+        range.height > 0
+            ? (old.top - newDomain.top - _entTop) / range.height
+            : 0,
+      );
+    }
   }
 
   /// Key of the item whose edit popup is open ('d:', 'e:' or 'l:' + id).
@@ -141,6 +213,11 @@ class _CanvasViewState extends State<CanvasView> {
   void _openMenu(String key) {
     setState(() => _menuKey = key);
     _requestTitleFocus();
+  }
+
+  void _closeMenu() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _menuKey = null);
   }
 
   void _focusTitle(String id) {
@@ -362,6 +439,7 @@ class _CanvasViewState extends State<CanvasView> {
                       box: sel,
                       controller: _c,
                       titleFocus: _titleFocus,
+                      onClose: _closeMenu,
                     ),
                   ),
               ],
@@ -379,6 +457,7 @@ class _CanvasViewState extends State<CanvasView> {
                     color: selEntity.color ?? domainColors[selEntity.domainId]!,
                     controller: _c,
                     titleFocus: _titleFocus,
+                    onClose: _closeMenu,
                   ),
                 ),
               if (menuOpen &&
@@ -659,8 +738,10 @@ class _EntityMenu extends StatefulWidget {
     required this.color,
     required this.controller,
     required this.titleFocus,
+    required this.onClose,
   });
 
+  final VoidCallback onClose;
   final EntityBox entity;
 
   /// Effective colour (own colour, else the domain's).
@@ -713,6 +794,7 @@ class _EntityMenuState extends State<_EntityMenu> {
                       ),
                     ),
                     onChanged: (v) => c.setEntityLabel(e.id, v),
+                    onSubmitted: (_) => widget.onClose(),
                   ),
                 ),
                 IconButton(
@@ -916,8 +998,10 @@ class _MiniMenu extends StatefulWidget {
     required this.box,
     required this.controller,
     required this.titleFocus,
+    required this.onClose,
   });
 
+  final VoidCallback onClose;
   final DomainBox box;
   final EditorController controller;
   final FocusNode titleFocus;
@@ -966,6 +1050,7 @@ class _MiniMenuState extends State<_MiniMenu> {
                       ),
                     ),
                     onChanged: (v) => widget.controller.setTitle(box.id, v),
+                    onSubmitted: (_) => widget.onClose(),
                   ),
                 ),
                 IconButton(
