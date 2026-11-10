@@ -65,12 +65,19 @@ class Toolbox extends StatelessWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.drag_indicator,
-                          size: 16, color: Color(0xFF9A9AA3)),
+                      Icon(
+                        Icons.drag_indicator,
+                        size: 16,
+                        color: Color(0xFF9A9AA3),
+                      ),
                       SizedBox(width: 4),
-                      Text('Tools',
-                          style: TextStyle(
-                              fontSize: 11, color: Color(0xFF6A6A73))),
+                      Text(
+                        'Tools',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF6A6A73),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -101,8 +108,10 @@ class Toolbox extends StatelessWidget {
             const Divider(height: 1),
             const Padding(
               padding: EdgeInsets.fromLTRB(12, 6, 12, 0),
-              child: Text('Arrow style',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF6A6A73))),
+              child: Text(
+                'Arrow style',
+                style: TextStyle(fontSize: 11, color: Color(0xFF6A6A73)),
+              ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -116,7 +125,8 @@ class Toolbox extends StatelessWidget {
                         color: shownKind == kind ? _accent : null,
                         style: shownKind == kind
                             ? IconButton.styleFrom(
-                                backgroundColor: const Color(0x1F5B1FA6))
+                                backgroundColor: const Color(0x1F5B1FA6),
+                              )
                             : null,
                         visualDensity: VisualDensity.compact,
                         onPressed: () => c.setArrowStyle(kind),
@@ -141,9 +151,10 @@ class Toolbox extends StatelessWidget {
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-              child: Text(_hint,
-                  style: const TextStyle(
-                      fontSize: 11, color: Color(0xFF6A6A73))),
+              child: Text(
+                _hint,
+                style: const TextStyle(fontSize: 11, color: Color(0xFF6A6A73)),
+              ),
             ),
           ],
         ),
@@ -173,8 +184,8 @@ class _ToolButton extends StatelessWidget {
     final color = !enabled
         ? const Color(0xFFB8B8C0)
         : active
-            ? _accent
-            : const Color(0xFF2B2B33);
+        ? _accent
+        : const Color(0xFF2B2B33);
     return Tooltip(
       message: tooltip,
       child: InkWell(
@@ -188,14 +199,16 @@ class _ToolButton extends StatelessWidget {
               Icon(icon, size: 18, color: color),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: color,
-                        fontWeight:
-                            active ? FontWeight.w600 : FontWeight.w400)),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: color,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
               ),
             ],
           ),

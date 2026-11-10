@@ -92,8 +92,14 @@ class Relationship {
 
 /// A rotated, bracketed time-box label (Work and Plans panel).
 class Timebox {
-  const Timebox(this.label, this.lineX, this.top, this.bottom, this.textY,
-      this.color);
+  const Timebox(
+    this.label,
+    this.lineX,
+    this.top,
+    this.bottom,
+    this.textY,
+    this.color,
+  );
 
   final String label;
   final double lineX;

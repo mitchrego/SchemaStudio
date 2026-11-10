@@ -22,23 +22,34 @@ const _amber = Color(0xFFE8A317);
 const _skyBlue = Color(0xFF8EC5F0);
 const _peach = Color(0xFFF5B36B);
 
-Entity _e(String id, String label, String domain, double x, double cy,
-        Color color,
-        {EntityStyle style = EntityStyle.box, double? width}) =>
-    Entity(
-      id: id,
-      label: label,
-      domain: domain,
-      x: x,
-      cy: cy,
-      color: color,
-      style: style,
-      width: width,
-    );
+Entity _e(
+  String id,
+  String label,
+  String domain,
+  double x,
+  double cy,
+  Color color, {
+  EntityStyle style = EntityStyle.box,
+  double? width,
+}) => Entity(
+  id: id,
+  label: label,
+  domain: domain,
+  x: x,
+  cy: cy,
+  color: color,
+  style: style,
+  width: width,
+);
 
-Entity _s(String id, String label, String domain, double x, double cy,
-        Color color) =>
-    _e(id, label, domain, x, cy, color, style: EntityStyle.small);
+Entity _s(
+  String id,
+  String label,
+  String domain,
+  double x,
+  double cy,
+  Color color,
+) => _e(id, label, domain, x, cy, color, style: EntityStyle.small);
 
 Entity _p(String id, String label, String domain, double x, double cy) =>
     _e(id, label, domain, x, cy, _gray, style: EntityStyle.pill);
@@ -53,8 +64,7 @@ final SchemaModel referenceSchema = SchemaModel(
     Domain('budgeting', 'Budgeting', Rect.fromLTWH(49, 92, 315, 235)),
     Domain('people', 'People', Rect.fromLTWH(373, 92, 376, 235)),
     Domain('goals', 'Goal Management', Rect.fromLTWH(757, 92, 173, 173)),
-    Domain('okr', 'Objectives & Key Results',
-        Rect.fromLTWH(938, 92, 295, 224)),
+    Domain('okr', 'Objectives & Key Results', Rect.fromLTWH(938, 92, 295, 224)),
     Domain('retro', 'Retrospectives', Rect.fromLTWH(757, 273, 173, 125)),
     Domain('capacity', 'Capacity Planning', Rect.fromLTWH(757, 406, 173, 141)),
     Domain('test', 'Test Management', Rect.fromLTWH(938, 324, 295, 173)),
@@ -64,12 +74,19 @@ final SchemaModel referenceSchema = SchemaModel(
     Domain('time', 'Time Tracking', Rect.fromLTWH(654, 543, 95, 188)),
     Domain('incident', 'Incident Management', Rect.fromLTWH(535, 645, 110, 86)),
     Domain('release', 'Release Management', Rect.fromLTWH(757, 555, 173, 100)),
-    Domain('dependency', 'Dependency Management',
-        Rect.fromLTWH(757, 664, 173, 67)),
+    Domain(
+      'dependency',
+      'Dependency Management',
+      Rect.fromLTWH(757, 664, 173, 67),
+    ),
     Domain('vacation', 'Vacation', Rect.fromLTWH(938, 505, 195, 115)),
     Domain('request', 'Request Management', Rect.fromLTWH(938, 628, 195, 103)),
-    Domain('portfolio', 'Portfolio', Rect.fromLTWH(162, 418, 204, 238),
-        nested: true),
+    Domain(
+      'portfolio',
+      'Portfolio',
+      Rect.fromLTWH(162, 418, 204, 238),
+      nested: true,
+    ),
   ],
   entities: [
     // Budgeting
@@ -102,10 +119,22 @@ final SchemaModel referenceSchema = SchemaModel(
     _e('involvement', 'Involvement', 'people', 652, 271, _cyan),
 
     // Goal Management
-    _e('solution_pi_objective', 'Solution PI Objective', 'goals', 772, 135,
-        _indigo),
-    _e('program_pi_objective', 'Program PI Objective', 'goals', 791, 172,
-        _blue),
+    _e(
+      'solution_pi_objective',
+      'Solution PI Objective',
+      'goals',
+      772,
+      135,
+      _indigo,
+    ),
+    _e(
+      'program_pi_objective',
+      'Program PI Objective',
+      'goals',
+      791,
+      172,
+      _blue,
+    ),
     _e('team_pi_objective', 'Team PI Objective', 'goals', 810, 208, _teal),
     _e('iteration_goal', 'Iteration Goal', 'goals', 772, 243, _teal),
 
@@ -175,16 +204,31 @@ final SchemaModel referenceSchema = SchemaModel(
     _s('component_version', 'Component Version', 'product', 651, 506, _teal),
 
     // Work and Plans
-    _e('milestone', 'Milestone', 'work', 66, 445, _ink,
-        style: EntityStyle.flag, width: 68),
+    _e(
+      'milestone',
+      'Milestone',
+      'work',
+      66,
+      445,
+      _ink,
+      style: EntityStyle.flag,
+      width: 68,
+    ),
     _e('portfolio_epic', 'Portfolio Epic', 'work', 172, 462, _purple),
     _e('epic', 'Epic', 'work', 214, 505, _teal),
     _e('feature', 'Feature', 'work', 250, 535, _green),
     _e('user_story', 'User Story', 'work', 290, 566, _blue),
     _e('task', 'Task', 'work', 326, 596, _indigo),
     _e('bug', 'Bug', 'work', 290, 626, _red),
-    _e('work_item', 'Work Item', 'work', 387, 440, _ink,
-        style: EntityStyle.outline),
+    _e(
+      'work_item',
+      'Work Item',
+      'work',
+      387,
+      440,
+      _ink,
+      style: EntityStyle.outline,
+    ),
     _e('key_milestone', 'Key Milestone', 'work', 410, 472, _red),
     _e('definition_of_done', 'Definition of Done', 'work', 410, 499, _green),
     _e('acceptance_criteria', 'Acceptance Criteria', 'work', 410, 527, _orange),
@@ -227,7 +271,10 @@ final SchemaModel referenceSchema = SchemaModel(
 
     // Goal Management
     Relationship(
-        'solution_pi_objective', 'program_pi_objective', LinkKind.elbow),
+      'solution_pi_objective',
+      'program_pi_objective',
+      LinkKind.elbow,
+    ),
     Relationship('program_pi_objective', 'team_pi_objective', LinkKind.elbow),
 
     // Objectives & Key Results

@@ -33,14 +33,13 @@ class DomainBox {
     int? h,
     String? title,
     Color? color,
-  }) =>
-      DomainBox(
-        id: id,
-        col: col ?? this.col,
-        row: row ?? this.row,
-        w: w ?? this.w,
-        h: h ?? this.h,
-        title: title ?? this.title,
-        color: color ?? this.color,
-      );
+  }) => DomainBox(
+    id: id,
+    col: col ?? this.col,
+    row: row ?? this.row,
+    w: w ?? this.w,
+    h: h ?? this.h,
+    title: title ?? this.title,
+    color: color ?? this.color,
+  );
 }

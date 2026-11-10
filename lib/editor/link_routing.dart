@@ -18,8 +18,13 @@ Offset _unit(Offset v) {
   return d == 0 ? const Offset(1, 0) : v / d;
 }
 
-LinkRoute _line(Offset p0, Offset p1) =>
-    LinkRoute(Path()..moveTo(p0.dx, p0.dy)..lineTo(p1.dx, p1.dy), p1, _unit(p1 - p0));
+LinkRoute _line(Offset p0, Offset p1) => LinkRoute(
+  Path()
+    ..moveTo(p0.dx, p0.dy)
+    ..lineTo(p1.dx, p1.dy),
+  p1,
+  _unit(p1 - p0),
+);
 
 LinkRoute _vertical(Rect a, Rect b) {
   final down = b.center.dy >= a.center.dy;
@@ -86,8 +91,12 @@ LinkRoute routeLink(Rect a, Rect b, LinkKind kind, {double dx = 10}) {
 }
 
 /// Draws a filled arrowhead with its tip at [route].end.
-void paintArrowHead(Canvas canvas, LinkRoute route, Paint paint,
-    {double size = 8}) {
+void paintArrowHead(
+  Canvas canvas,
+  LinkRoute route,
+  Paint paint, {
+  double size = 8,
+}) {
   final tip = route.end;
   final d = route.dir;
   final perp = Offset(-d.dy, d.dx);

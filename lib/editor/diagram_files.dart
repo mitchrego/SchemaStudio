@@ -5,8 +5,10 @@ import 'package:file_selector/file_selector.dart';
 
 import 'diagram_json.dart';
 
-const XTypeGroup _jsonType =
-    XTypeGroup(label: 'Schema Studio diagram', extensions: ['json']);
+const XTypeGroup _jsonType = XTypeGroup(
+  label: 'Schema Studio diagram',
+  extensions: ['json'],
+);
 const XTypeGroup _pngType = XTypeGroup(label: 'PNG image', extensions: ['png']);
 
 String _withExt(String path, String ext) =>
@@ -21,8 +23,10 @@ String stemOf(String path) {
 
 /// Asks for a location and writes [data] as JSON. Returns the path, or null
 /// if the user cancelled.
-Future<String?> saveDiagramJson(DiagramData data,
-    {required String suggestedName}) async {
+Future<String?> saveDiagramJson(
+  DiagramData data, {
+  required String suggestedName,
+}) async {
   final loc = await getSaveLocation(
     acceptedTypeGroups: const [_jsonType],
     suggestedName: '$suggestedName.json',

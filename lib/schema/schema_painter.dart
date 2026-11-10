@@ -20,17 +20,17 @@ class SchemaPainter extends CustomPainter {
   final Map<String, Rect> _rects;
 
   static TextStyle _styleFor(EntityStyle s, Color color) => TextStyle(
-        fontSize: s == EntityStyle.small ? 7.5 : 9,
-        fontWeight: FontWeight.w600,
-        fontFamily: _font,
-        color: color,
-        height: 1.0,
-      );
+    fontSize: s == EntityStyle.small ? 7.5 : 9,
+    fontWeight: FontWeight.w600,
+    fontFamily: _font,
+    color: color,
+    height: 1.0,
+  );
 
   static TextPainter _text(String text, TextStyle style) => TextPainter(
-        text: TextSpan(text: text, style: style),
-        textDirection: TextDirection.ltr,
-      )..layout();
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+  )..layout();
 
   static double _heightFor(EntityStyle s) {
     switch (s) {
@@ -98,12 +98,16 @@ class SchemaPainter extends CustomPainter {
       final tp = _text(
         d.title,
         const TextStyle(
-            fontFamily: _font,
-            fontSize: 10.5,
-            color: Color(0xFF55555E),
-            height: 1),
+          fontFamily: _font,
+          fontSize: 10.5,
+          color: Color(0xFF55555E),
+          height: 1,
+        ),
       );
-      tp.paint(canvas, Offset(d.rect.left + 13, d.rect.top + 17 - tp.height / 2));
+      tp.paint(
+        canvas,
+        Offset(d.rect.left + 13, d.rect.top + 17 - tp.height / 2),
+      );
       return;
     }
     final rr = RRect.fromRectAndRadius(d.rect, const Radius.circular(9));
@@ -253,7 +257,8 @@ class SchemaPainter extends CustomPainter {
       Offset(rect.left + leftPad, rect.center.dy - tp.height / 2),
     );
 
-    if (isPill) _paintPersonIcon(canvas, Offset(rect.left + 11, rect.center.dy), e.color);
+    if (isPill)
+      _paintPersonIcon(canvas, Offset(rect.left + 11, rect.center.dy), e.color);
   }
 
   void _paintPersonIcon(Canvas canvas, Offset c, Color color) {
@@ -290,10 +295,7 @@ class SchemaPainter extends CustomPainter {
         ..strokeWidth = 2,
     );
     final tp = _text(e.label, _styleFor(EntityStyle.box, e.color));
-    tp.paint(
-      canvas,
-      Offset(rect.left + 14, rect.center.dy - tp.height / 2),
-    );
+    tp.paint(canvas, Offset(rect.left + 14, rect.center.dy - tp.height / 2));
   }
 
   @override

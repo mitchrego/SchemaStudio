@@ -152,15 +152,17 @@ DiagramData parseDiagram(String text) {
         throw FormatException('Domains "$id" and "${o.id}" overlap.');
       }
     }
-    boxes.add(DomainBox(
-      id: id,
-      col: col,
-      row: row,
-      w: w,
-      h: h,
-      title: _req<String>(m, 'title'),
-      color: _color(_req<String>(m, 'color')),
-    ));
+    boxes.add(
+      DomainBox(
+        id: id,
+        col: col,
+        row: row,
+        w: w,
+        h: h,
+        title: _req<String>(m, 'title'),
+        color: _color(_req<String>(m, 'color')),
+      ),
+    );
   }
 
   final entities = <EntityBox>[];
@@ -177,14 +179,16 @@ DiagramData parseDiagram(String text) {
     if (c != null && c is! String) {
       throw const FormatException('"color" must be a string or null.');
     }
-    entities.add(EntityBox(
-      id: id,
-      domainId: domain,
-      label: _req<String>(m, 'label'),
-      fx: _unit(m, 'fx'),
-      fy: _unit(m, 'fy'),
-      color: c == null ? null : _color(c as String),
-    ));
+    entities.add(
+      EntityBox(
+        id: id,
+        domainId: domain,
+        label: _req<String>(m, 'label'),
+        fx: _unit(m, 'fx'),
+        fy: _unit(m, 'fy'),
+        color: c == null ? null : _color(c as String),
+      ),
+    );
   }
 
   final links = <ArrowLink>[];
@@ -199,7 +203,9 @@ DiagramData parseDiagram(String text) {
     if (from == to ||
         !entities.any((e) => e.id == from) ||
         !entities.any((e) => e.id == to)) {
-      throw FormatException('Arrow "$id" must join two different, existing boxes.');
+      throw FormatException(
+        'Arrow "$id" must join two different, existing boxes.',
+      );
     }
     if (links.any((l) => l.from == from && l.to == to)) {
       throw FormatException('Arrow "$id" repeats an existing arrow.');
