@@ -1,8 +1,13 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'canvas_view.dart';
+import 'diagram_files.dart';
 import 'editor_controller.dart';
+import 'toolbox.dart';
 
 /// Toolbar (grid size, Add domain) above the grid canvas.
 class EditorPage extends StatefulWidget {
@@ -14,12 +19,120 @@ class EditorPage extends StatefulWidget {
 
 class _EditorPageState extends State<EditorPage> {
   final EditorController _controller = EditorController();
+  // Null until first layout; then defaults to the top-right corner so it
+  // does not cover the first domains, which fill from the top-left.
+  Offset? _toolboxPos;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _controller.dispose();
     super.dispose();
   }
+
+  // Esc leaves the current tool / abandons a half-drawn arrow. Global so it
+  // works whatever has keyboard focus; never consumes the key.
+  bool _onKey(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    if (e.logicalKey == LogicalKeyboardKey.escape) {
+      _controller.cancelTool();
+    } else if (e.logicalKey == LogicalKeyboardKey.keyS &&
+        HardwareKeyboard.instance.isControlPressed) {
+      _save();
+      return true;
+    }
+    return false;
+  }
+
+  // -------------------------------------------------------------- save/load
+
+  final GlobalKey _canvasKey = GlobalKey();
+  String _baseName = 'diagram';
+  bool _busy = false; // a file dialog is open; ignore re-entrant requests
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _guarded(Future<void> Function() action) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await action();
+    } on FormatException catch (e) {
+      _toast('Not a valid diagram: ${e.message}');
+    } catch (e) {
+      _toast('Failed: $e');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _save() => _guarded(() async {
+        final path = await saveDiagramJson(_controller.snapshot(),
+            suggestedName: _baseName);
+        if (path == null) return;
+        _baseName = stemOf(path);
+        _toast('Saved $path');
+      });
+
+  Future<void> _open() => _guarded(() async {
+        if (_controller.boxes.isNotEmpty) {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Open a diagram?'),
+              content: const Text(
+                  'This replaces the current diagram. Unsaved changes are lost.'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Replace'),
+                ),
+              ],
+            ),
+          );
+          if (ok != true) return;
+        }
+        final opened = await openDiagramJson();
+        if (opened == null) return;
+        _controller.replaceDiagram(opened.data);
+        _baseName = stemOf(opened.path);
+        _toast('Opened ${opened.path}');
+      });
+
+  Future<void> _exportPng() => _guarded(() async {
+        // Capture the canvas as shown, without selection handles or menus.
+        FocusManager.instance.primaryFocus?.unfocus();
+        _controller
+          ..setTool(EditorTool.select)
+          ..select(null);
+        await WidgetsBinding.instance.endOfFrame;
+        final boundary = _canvasKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
+        if (boundary == null) throw StateError('canvas not ready');
+        final image = await boundary.toImage(pixelRatio: 2);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        image.dispose();
+        if (data == null) throw StateError('could not encode PNG');
+        final path = await savePng(data.buffer.asUint8List(),
+            suggestedName: _baseName);
+        if (path == null) return;
+        _toast('Exported $path');
+      });
 
   void _addDomain() {
     if (!_controller.addDomain()) {
@@ -35,8 +148,51 @@ class _EditorPageState extends State<EditorPage> {
       backgroundColor: const Color(0xFFF4F4F8),
       body: Column(
         children: [
-          _Toolbar(controller: _controller, onAddDomain: _addDomain),
-          Expanded(child: CanvasView(controller: _controller)),
+          _Toolbar(
+            controller: _controller,
+            onOpen: _open,
+            onSave: _save,
+            onExportPng: _exportPng,
+          ),
+          Expanded(
+            child: LayoutBuilder(builder: (context, cons) {
+              final maxX =
+                  (cons.maxWidth - toolboxWidth).clamp(0.0, double.infinity);
+              final maxY = (cons.maxHeight - 340).clamp(0.0, double.infinity);
+              final pos = _toolboxPos ?? Offset(maxX - 24, 24);
+              final shown = Offset(
+                pos.dx.clamp(0.0, maxX).toDouble(),
+                pos.dy.clamp(0.0, maxY).toDouble(),
+              );
+              void drag(Offset d) => setState(() => _toolboxPos = shown + d);
+
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      key: _canvasKey,
+                      child: ColoredBox(
+                        color: const Color(0xFFF4F4F8),
+                        child: CanvasView(controller: _controller),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: shown.dx,
+                    top: shown.dy,
+                    child: ListenableBuilder(
+                      listenable: _controller,
+                      builder: (context, _) => Toolbox(
+                        controller: _controller,
+                        onAddDomain: _addDomain,
+                        onDrag: drag,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }),
+          ),
         ],
       ),
     );
@@ -44,10 +200,17 @@ class _EditorPageState extends State<EditorPage> {
 }
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.controller, required this.onAddDomain});
+  const _Toolbar({
+    required this.controller,
+    required this.onOpen,
+    required this.onSave,
+    required this.onExportPng,
+  });
 
   final EditorController controller;
-  final VoidCallback onAddDomain;
+  final VoidCallback onOpen;
+  final VoidCallback onSave;
+  final VoidCallback onExportPng;
 
   @override
   Widget build(BuildContext context) {
@@ -95,13 +258,29 @@ class _Toolbar extends StatelessWidget {
                   canGrow: controller.canGrowRows,
                   onChanged: controller.setRows,
                 ),
-                const SizedBox(width: 24),
-                const SizedBox(height: 28, child: VerticalDivider()),
-                const SizedBox(width: 16),
-                FilledButton.icon(
-                  onPressed: onAddDomain,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add domain'),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: onOpen,
+                  icon: const Icon(Icons.folder_open, size: 18),
+                  label: const Text('Open'),
+                ),
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Save diagram as JSON (Ctrl+S)',
+                  child: TextButton.icon(
+                    onPressed: onSave,
+                    icon: const Icon(Icons.save_outlined, size: 18),
+                    label: const Text('Save'),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Export the canvas as a PNG image',
+                  child: TextButton.icon(
+                    onPressed: onExportPng,
+                    icon: const Icon(Icons.image_outlined, size: 18),
+                    label: const Text('Export PNG'),
+                  ),
                 ),
               ],
             ),

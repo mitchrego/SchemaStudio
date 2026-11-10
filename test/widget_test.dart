@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:schema_studio/editor/diagram_json.dart';
 import 'package:schema_studio/editor/editor_controller.dart';
 import 'package:schema_studio/editor/editor_page.dart';
 import 'package:schema_studio/main.dart';
+import 'package:schema_studio/schema/models.dart' show LinkKind;
 import 'package:schema_studio/schema/schema_data.dart';
 
 void main() {
@@ -90,6 +92,139 @@ void main() {
       c.remove(c.boxes.single.id);
       expect(c.boxes, isEmpty);
       expect(c.selectedId, isNull);
+    });
+  });
+
+  group('EditorController tools', () {
+    EditorController twoBoxes() {
+      final c = EditorController()..addDomain();
+      final d = c.boxes.single.id;
+      c
+        ..placeEntityAt(d, 0.1, 0.1)
+        ..placeEntityAt(d, 0.8, 0.8);
+      return c;
+    }
+
+    test('box tool drops a box, selects it and snaps back to select', () {
+      final c = EditorController()..addDomain();
+      c.setTool(EditorTool.box);
+      expect(c.selectedId, isNull, reason: 'leaving select clears selection');
+      c.placeEntityAt(c.boxes.single.id, 2.0, -1.0);
+      final e = c.entities.single;
+      expect((e.fx, e.fy), (1.0, 0.0), reason: 'clamped inside the domain');
+      expect(c.tool, EditorTool.select);
+      expect(c.selectedEntityId, e.id);
+    });
+
+    test('arrow tool: parent, then child; snaps back to select', () {
+      final c = twoBoxes()..setTool(EditorTool.arrow);
+      final a = c.entities[0].id, b = c.entities[1].id;
+      c.setArrowStyle(LinkKind.curve);
+      c.arrowToolTap(a);
+      expect(c.linkFromId, a);
+      c.arrowToolTap(b);
+      expect(c.linkFromId, isNull);
+      expect(c.tool, EditorTool.select);
+      final l = c.links.single;
+      expect((l.from, l.to, l.kind), (a, b, LinkKind.curve));
+      expect(c.selectedLinkId, l.id);
+    });
+
+    test('tapping the parent again cancels; Esc leaves the tool', () {
+      final c = twoBoxes()..setTool(EditorTool.arrow);
+      c.arrowToolTap(c.entities[0].id);
+      c.arrowToolTap(c.entities[0].id);
+      expect(c.linkFromId, isNull);
+      c.arrowToolTap(c.entities[0].id);
+      c.cancelTool();
+      expect(c.linkFromId, isNull);
+      expect(c.tool, EditorTool.arrow, reason: 'first Esc only drops the link');
+      c.cancelTool();
+      expect(c.tool, EditorTool.select);
+    });
+
+    test('arrow style restyles the selected arrow; delete + cascade', () {
+      final c = twoBoxes()..setTool(EditorTool.arrow);
+      c.arrowToolTap(c.entities[0].id);
+      c.arrowToolTap(c.entities[1].id);
+      c.setArrowStyle(LinkKind.vertical);
+      expect(c.links.single.kind, LinkKind.vertical);
+      c.deleteSelection();
+      expect(c.links, isEmpty);
+
+      c.setTool(EditorTool.arrow);
+      c.arrowToolTap(c.entities[0].id);
+      c.arrowToolTap(c.entities[1].id);
+      c.setTool(EditorTool.select);
+      c.remove(c.boxes.single.id);
+      expect(c.entities, isEmpty);
+      expect(c.links, isEmpty);
+    });
+  });
+
+  group('diagram JSON', () {
+    EditorController sample() {
+      final c = EditorController()
+        ..addDomain()
+        ..addDomain();
+      final d = c.boxes.first.id;
+      c
+        ..placeEntityAt(d, 0.25, 0.5)
+        ..placeEntityAt(d, 0.75, 0.5);
+      c.setEntityColor(c.entities.first.id, const Color(0xFFD0312D));
+      c.setArrowStyle(LinkKind.curve);
+      c.setTool(EditorTool.arrow);
+      c.arrowToolTap(c.entities[0].id);
+      c.arrowToolTap(c.entities[1].id);
+      c.setTitle(d, 'Budget "Q1"');
+      return c;
+    }
+
+    test('round trip keeps everything', () {
+      final a = sample();
+      final b = EditorController()
+        ..replaceDiagram(parseDiagram(encodeDiagram(a.snapshot())));
+      expect(b.cols, a.cols);
+      expect(b.rows, a.rows);
+      expect(b.boxes.map((x) => (x.id, x.title, x.col, x.row, x.w, x.h, x.color)),
+          a.boxes.map((x) => (x.id, x.title, x.col, x.row, x.w, x.h, x.color)));
+      expect(
+          b.entities.map((x) => (x.id, x.domainId, x.label, x.fx, x.fy, x.color)),
+          a.entities.map((x) => (x.id, x.domainId, x.label, x.fx, x.fy, x.color)));
+      expect(b.entities[1].color, isNull, reason: 'follows the domain');
+      expect(b.links.single.kind, LinkKind.curve);
+      expect(b.hasSelection, isFalse);
+    });
+
+    test('loading continues id numbering instead of reusing ids', () {
+      final b = EditorController()
+        ..replaceDiagram(parseDiagram(encodeDiagram(sample().snapshot())));
+      b.addDomain();
+      expect(b.boxes.map((x) => x.id).toSet().length, b.boxes.length);
+      expect(b.boxes.last.id, 'domain_3');
+      b.placeEntityAt(b.boxes.first.id, 0, 0);
+      expect(b.entities.last.id, 'entity_3');
+    });
+
+    test('malformed files are rejected with a message', () {
+      final good = encodeDiagram(sample().snapshot());
+      void bad(String text, Pattern msg) => expect(
+            () => parseDiagram(text),
+            throwsA(isA<FormatException>()
+                .having((e) => e.message, 'message', matches(msg))),
+          );
+      bad('not json', 'not valid JSON');
+      bad('[]', 'must be an object');
+      bad(good.replaceFirst('"version": 1', '"version": 2'), 'Unsupported');
+      bad(good.replaceFirst('"cols": 10', '"cols": 99'), 'cols');
+      bad(good.replaceFirst('"domain": "domain_1"', '"domain": "nope"'),
+          'unknown domain');
+      bad(good.replaceFirst('"from": "entity_1"', '"from": "entity_9"'),
+          'existing boxes');
+      bad(good.replaceFirst('"kind": "curve"', '"kind": "wavy"'), 'unknown kind');
+      bad(good.replaceFirst('"color": "#5B1FA6"', '"color": "purple"'),
+          'colour');
+      bad(good.replaceFirst('"fx": 0.25', '"fx": 7'), 'fx');
     });
   });
 

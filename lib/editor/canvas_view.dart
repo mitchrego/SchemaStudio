@@ -4,11 +4,62 @@ import 'package:flutter/material.dart';
 
 import 'domain_box.dart';
 import 'editor_controller.dart';
+import 'entity_box.dart';
+import 'link_routing.dart';
 import 'palette.dart';
+import 'toolbox.dart' show kLinkKindOptions;
 
 const double _margin = 16;
 const double _menuWidth = 244;
 const double _menuHeight = 96;
+
+// Entity boxes: fixed pixel size, placed inside the free area of a domain
+// (below its title strip).
+const double _entMinW = 48;
+const double _entH = 26;
+const double _entPad = 8;
+const double _entTop = 32;
+const Color _arrowColor = Color(0xFF8A8A98);
+const Color _arrowSelected = Color(0xFF5B1FA6);
+const Color _linkSourceColor = Color(0xFFF0802B);
+
+const TextStyle _entLabelStyle = TextStyle(
+  fontFamily: 'Segoe UI',
+  fontSize: 11,
+  fontWeight: FontWeight.w600,
+);
+
+/// Width an entity box needs to show its whole label (accent bar, padding and
+/// border included), capped to what fits inside [domain].
+double _entityWidth(String label, Rect domain) {
+  final tp = TextPainter(
+    text: TextSpan(
+      text: label.trim().isEmpty ? 'Untitled' : label,
+      style: _entLabelStyle,
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  )..layout();
+  final cap = math.max(0.0, domain.width - 2 * _entPad);
+  return math.min(math.max(_entMinW, tp.width + 38), cap);
+}
+
+/// Free space (in pixels) an entity's top-left can travel inside [domain].
+Size _entityRange(Rect domain, double width) => Size(
+      math.max(0, domain.width - 2 * _entPad - width),
+      math.max(0, domain.height - _entTop - _entPad - _entH),
+    );
+
+Rect _entityRect(Rect domain, EntityBox e) {
+  final w = _entityWidth(e.label, domain);
+  final r = _entityRange(domain, w);
+  return Rect.fromLTWH(
+    domain.left + _entPad + e.fx * r.width,
+    domain.top + _entTop + e.fy * r.height,
+    w,
+    _entH,
+  );
+}
 const double _handleHit = 16;
 const double _handleSize = 9;
 const double _gutter = 2;
@@ -74,9 +125,46 @@ class _CanvasViewState extends State<CanvasView> {
 
   void _focusTitle(String id) {
     _c.select(id);
+    _requestTitleFocus();
+  }
+
+  void _requestTitleFocus() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _titleFocus.requestFocus();
     });
+  }
+
+  void _entityTap(EntityBox e) {
+    switch (_c.tool) {
+      case EditorTool.select:
+        _c.selectEntity(e.id);
+      case EditorTool.arrow:
+        _c.arrowToolTap(e.id);
+      case EditorTool.box:
+        break;
+    }
+  }
+
+  /// Box tool: drops a box centred on the click, inside domain [b].
+  void _placeBox(DomainBox b, Offset local, Rect domainRect) {
+    final w = _entityWidth(_c.nextEntityLabel, domainRect);
+    final r = _entityRange(domainRect, w);
+    _c.placeEntityAt(
+      b.id,
+      r.width > 0 ? (local.dx - _entPad - w / 2) / r.width : 0,
+      r.height > 0 ? (local.dy - _entTop - _entH / 2) / r.height : 0,
+    );
+  }
+
+  void _entityMove(String id, Offset delta, Rect domainRect) {
+    final e = _c.entityById(id);
+    if (e == null) return;
+    final range = _entityRange(domainRect, _entityWidth(e.label, domainRect));
+    _c.moveEntity(
+      id,
+      range.width > 0 ? e.fx + delta.dx / range.width : e.fx,
+      range.height > 0 ? e.fy + delta.dy / range.height : e.fy,
+    );
   }
 
   @override
@@ -101,6 +189,23 @@ class _CanvasViewState extends State<CanvasView> {
             ).deflate(_gutter);
 
         final sel = _c.selected;
+        final tool = _c.tool;
+
+        final domainRects = {for (final b in _c.boxes) b.id: rectOf(b)};
+        final domainColors = {for (final b in _c.boxes) b.id: b.color};
+        final entRects = <String, Rect>{};
+        for (final e in _c.entities) {
+          final d = domainRects[e.domainId];
+          if (d != null) entRects[e.id] = _entityRect(d, e);
+        }
+        final arrows = _ArrowPainter(
+          entRects,
+          _c.links,
+          _c.selectedLinkId,
+        );
+        final selEntity = _c.selectedEntity;
+        final selLink = _c.selectedLink;
+
         return Stack(
           clipBehavior: Clip.none,
           children: [
@@ -122,22 +227,130 @@ class _CanvasViewState extends State<CanvasView> {
                 rect: rectOf(b),
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (_) => _c.select(b.id),
-                  onDoubleTap: () => _focusTitle(b.id),
-                  onPanStart: (_) => _beginDrag(b),
-                  onPanUpdate: (d) => _moveUpdate(d.delta, cw, ch),
-                  onPanEnd: (_) => _dragStart = null,
+                  onTapDown: (d) {
+                    switch (tool) {
+                      case EditorTool.select:
+                        _c.select(b.id);
+                      case EditorTool.box:
+                        _placeBox(b, d.localPosition, rectOf(b));
+                      case EditorTool.arrow:
+                        break;
+                    }
+                  },
+                  onDoubleTap:
+                      tool == EditorTool.select ? () => _focusTitle(b.id) : null,
+                  onPanStart:
+                      tool == EditorTool.select ? (_) => _beginDrag(b) : null,
+                  onPanUpdate: tool == EditorTool.select
+                      ? (d) => _moveUpdate(d.delta, cw, ch)
+                      : null,
+                  onPanEnd:
+                      tool == EditorTool.select ? (_) => _dragStart = null : null,
                   child: MouseRegion(
-                    cursor: SystemMouseCursors.move,
+                    cursor: switch (tool) {
+                      EditorTool.select => SystemMouseCursors.move,
+                      EditorTool.box => SystemMouseCursors.precise,
+                      EditorTool.arrow => SystemMouseCursors.basic,
+                    },
                     child: _DomainBoxView(box: b, selected: b.id == sel?.id),
                   ),
                 ),
               ),
+            // Arrows sit above the domains and below the entity boxes. They
+            // only take part in hit testing right next to a line.
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.deferToChild,
+                onTapDown: (d) {
+                  final id = arrows.linkAt(d.localPosition);
+                  if (id != null) _c.selectLink(id);
+                },
+                child: CustomPaint(painter: arrows),
+              ),
+            ),
+            for (final e in _c.entities)
+              if (entRects[e.id] != null)
+                Positioned.fromRect(
+                  key: ValueKey('ent_${e.id}'),
+                  rect: entRects[e.id]!,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (_) => _entityTap(e),
+                    onDoubleTap: tool == EditorTool.select
+                        ? () {
+                            _c.selectEntity(e.id);
+                            _requestTitleFocus();
+                          }
+                        : null,
+                    onPanStart: tool == EditorTool.select
+                        ? (_) => _c.selectEntity(e.id)
+                        : null,
+                    onPanUpdate: tool == EditorTool.select
+                        ? (d) => _entityMove(
+                            e.id, d.delta, domainRects[e.domainId]!)
+                        : null,
+                    child: MouseRegion(
+                      cursor: switch (tool) {
+                        EditorTool.select => SystemMouseCursors.move,
+                        EditorTool.arrow => SystemMouseCursors.click,
+                        EditorTool.box => SystemMouseCursors.basic,
+                      },
+                      child: _EntityBoxView(
+                        entity: e,
+                        color: e.color ?? domainColors[e.domainId]!,
+                        selected: e.id == selEntity?.id,
+                        linkSource: e.id == _c.linkFromId,
+                      ),
+                    ),
+                  ),
+                ),
             if (sel != null) ...[
               for (final h in _handles)
                 _buildHandle(sel, rectOf(sel), h, cw, ch),
-              _buildMenu(sel, rectOf(sel), cons),
+              _placeMenu(
+                key: 'menu_${sel.id}',
+                anchor: rectOf(sel),
+                height: _menuHeight,
+                cons: cons,
+                child: _MiniMenu(
+                  key: ValueKey('menu_body_${sel.id}'),
+                  box: sel,
+                  controller: _c,
+                  titleFocus: _titleFocus,
+                ),
+              ),
             ],
+            if (selEntity != null && entRects[selEntity.id] != null)
+              _placeMenu(
+                key: 'emenu_${selEntity.id}',
+                anchor: entRects[selEntity.id]!,
+                height: _menuHeight,
+                cons: cons,
+                child: _EntityMenu(
+                  key: ValueKey('emenu_body_${selEntity.id}'),
+                  entity: selEntity,
+                  color: selEntity.color ?? domainColors[selEntity.domainId]!,
+                  controller: _c,
+                  titleFocus: _titleFocus,
+                ),
+              ),
+            if (selLink != null &&
+                entRects[selLink.from] != null &&
+                entRects[selLink.to] != null)
+              _placeMenu(
+                key: 'lmenu_${selLink.id}',
+                anchor: Rect.fromPoints(
+                  entRects[selLink.from]!.center,
+                  entRects[selLink.to]!.center,
+                ),
+                height: _linkMenuHeight,
+                cons: cons,
+                child: _LinkMenu(
+                  key: ValueKey('lmenu_body_${selLink.id}'),
+                  link: selLink,
+                  controller: _c,
+                ),
+              ),
           ],
         );
       }),
@@ -177,29 +390,306 @@ class _CanvasViewState extends State<CanvasView> {
     );
   }
 
-  Widget _buildMenu(DomainBox box, Rect rect, BoxConstraints cons) {
-    var top = rect.top - _menuHeight - 10;
-    if (top < 0) top = rect.bottom + 10;
-    top = top
-        .clamp(0.0, math.max(0.0, cons.maxHeight - _menuHeight))
-        .toDouble();
-    final left = rect.left
+  /// Floats a mini-menu above [anchor] (below it when there is no room),
+  /// kept inside the canvas.
+  Widget _placeMenu({
+    required String key,
+    required Rect anchor,
+    required double height,
+    required BoxConstraints cons,
+    required Widget child,
+  }) {
+    var top = anchor.top - height - 10;
+    if (top < 0) top = anchor.bottom + 10;
+    top = top.clamp(0.0, math.max(0.0, cons.maxHeight - height)).toDouble();
+    final left = anchor.left
         .clamp(0.0, math.max(0.0, cons.maxWidth - _menuWidth))
         .toDouble();
     return Positioned(
-      key: ValueKey('menu_${box.id}'),
+      key: ValueKey(key),
       left: left,
       top: top,
       width: _menuWidth,
-      height: _menuHeight,
+      height: height,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {},
-        child: _MiniMenu(
-          key: ValueKey('menu_body_${box.id}'),
-          box: box,
-          controller: _c,
-          titleFocus: _titleFocus,
+        child: child,
+      ),
+    );
+  }
+}
+
+const double _linkMenuHeight = 52;
+
+// ------------------------------------------------------------- entity boxes
+
+class _EntityBoxView extends StatelessWidget {
+  const _EntityBoxView({
+    required this.entity,
+    required this.color,
+    required this.selected,
+    required this.linkSource,
+  });
+
+  final EntityBox entity;
+  final Color color;
+  final bool selected;
+  final bool linkSource;
+
+  @override
+  Widget build(BuildContext context) {
+    final empty = entity.label.trim().isEmpty;
+    final outline = linkSource ? _linkSourceColor : color;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: outline,
+          width: (selected || linkSource) ? 2.5 : 1.5,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 3,
+            offset: Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            margin: const EdgeInsets.symmetric(vertical: 1),
+            color: color,
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7),
+              child: Text(
+                empty ? 'Untitled' : entity.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Segoe UI',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  fontStyle: empty ? FontStyle.italic : FontStyle.normal,
+                  color: empty ? const Color(0xFF9A9AA3) : color,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------------- arrows
+
+class _ArrowPainter extends CustomPainter {
+  _ArrowPainter(this.rects, this.links, this.selectedId);
+
+  final Map<String, Rect> rects;
+  final List<ArrowLink> links;
+  final String? selectedId;
+
+  LinkRoute? _route(ArrowLink l) {
+    final a = rects[l.from];
+    final b = rects[l.to];
+    if (a == null || b == null) return null;
+    return routeLink(a, b, l.kind);
+  }
+
+  /// Id of the arrow closest to [p] within a few pixels, or null.
+  String? linkAt(Offset p) {
+    String? best;
+    var bestDist = 7.0;
+    for (final l in links) {
+      final r = _route(l);
+      if (r == null) continue;
+      final d = distanceToRoute(r, p);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = l.id;
+      }
+    }
+    return best;
+  }
+
+  @override
+  bool? hitTest(Offset position) => linkAt(position) != null;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final l in links) {
+      final r = _route(l);
+      if (r == null) continue;
+      final selected = l.id == selectedId;
+      final color = selected ? _arrowSelected : _arrowColor;
+      canvas.drawPath(
+        r.path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = selected ? 2.5 : 1.5
+          ..strokeJoin = StrokeJoin.round
+          ..color = color,
+      );
+      paintArrowHead(canvas, r, Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ArrowPainter old) => true;
+}
+
+// -------------------------------------------------------------- entity menu
+
+class _EntityMenu extends StatefulWidget {
+  const _EntityMenu({
+    super.key,
+    required this.entity,
+    required this.color,
+    required this.controller,
+    required this.titleFocus,
+  });
+
+  final EntityBox entity;
+
+  /// Effective colour (own colour, else the domain's).
+  final Color color;
+  final EditorController controller;
+  final FocusNode titleFocus;
+
+  @override
+  State<_EntityMenu> createState() => _EntityMenuState();
+}
+
+class _EntityMenuState extends State<_EntityMenu> {
+  late final TextEditingController _label =
+      TextEditingController(text: widget.entity.label);
+
+  @override
+  void dispose() {
+    _label.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.entity;
+    final c = widget.controller;
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(10),
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _label,
+                    focusNode: widget.titleFocus,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: 'Box name',
+                      border: OutlineInputBorder(),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    ),
+                    onChanged: (v) => c.setEntityLabel(e.id, v),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Delete box (and its arrows)',
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => c.removeEntity(e.id),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                for (final sw in domainPalette)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Tooltip(
+                      message: 'Set border color',
+                      child: GestureDetector(
+                        onTap: () => c.setEntityColor(e.id, sw),
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            color: sw,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: sw == widget.color
+                                  ? const Color(0xFF2B2B33)
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- link menu
+
+class _LinkMenu extends StatelessWidget {
+  const _LinkMenu({super.key, required this.link, required this.controller});
+
+  final ArrowLink link;
+  final EditorController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(10),
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            for (final (kind, icon, tip) in kLinkKindOptions)
+              IconButton(
+                tooltip: tip,
+                icon: Icon(icon, size: 20),
+                isSelected: link.kind == kind,
+                color: link.kind == kind ? _arrowSelected : null,
+                style: link.kind == kind
+                    ? IconButton.styleFrom(
+                        backgroundColor: const Color(0x1F5B1FA6))
+                    : null,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => controller.setLinkKind(link.id, kind),
+              ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Delete arrow',
+              icon: const Icon(Icons.delete_outline, size: 20),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => controller.removeLink(link.id),
+            ),
+          ],
         ),
       ),
     );
@@ -351,6 +841,12 @@ class _MiniMenuState extends State<_MiniMenu> {
                     ),
                     onChanged: (v) => widget.controller.setTitle(box.id, v),
                   ),
+                ),
+                IconButton(
+                  tooltip: 'Add box',
+                  icon: const Icon(Icons.add_box_outlined, size: 20),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => widget.controller.addEntity(box.id),
                 ),
                 IconButton(
                   tooltip: 'Delete domain',

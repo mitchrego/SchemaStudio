@@ -2,8 +2,23 @@ import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 
+import '../schema/models.dart' show LinkKind;
+import 'diagram_json.dart';
 import 'domain_box.dart';
+import 'entity_box.dart';
 import 'palette.dart';
+
+/// What a click on the canvas does.
+enum EditorTool {
+  /// Select, move and resize (default).
+  select,
+
+  /// Click inside a domain to drop a box there.
+  box,
+
+  /// Click a parent box, then a child box, to draw an arrow.
+  arrow,
+}
 
 /// State and rules for the grid canvas and its domain boxes.
 ///
@@ -16,19 +31,92 @@ class EditorController extends ChangeNotifier {
   int _cols = 10;
   int _rows = 10;
   int _nextId = 1;
+  int _nextEntityId = 1;
+  int _nextLinkId = 1;
+  EditorTool _tool = EditorTool.select;
+  LinkKind _newLinkKind = LinkKind.elbow;
+
+  // At most one of these is set at a time (see select / selectEntity /
+  // selectLink); _linkFromId is the pending parent while drawing an arrow.
   String? _selectedId;
+  String? _selectedEntityId;
+  String? _selectedLinkId;
+  String? _linkFromId;
+
   final List<DomainBox> _boxes = [];
+  final List<EntityBox> _entities = [];
+  final List<ArrowLink> _links = [];
 
   int get cols => _cols;
   int get rows => _rows;
   List<DomainBox> get boxes => List.unmodifiable(_boxes);
+  List<EntityBox> get entities => List.unmodifiable(_entities);
+  List<ArrowLink> get links => List.unmodifiable(_links);
   String? get selectedId => _selectedId;
+  String? get selectedEntityId => _selectedEntityId;
+  String? get selectedLinkId => _selectedLinkId;
+
+  /// Parent entity of the arrow being drawn, or null when not linking.
+  String? get linkFromId => _linkFromId;
+  bool get isLinking => _linkFromId != null;
+
+  EntityBox? get selectedEntity =>
+      _selectedEntityId == null ? null : entityById(_selectedEntityId!);
+  ArrowLink? get selectedLink =>
+      _selectedLinkId == null ? null : linkById(_selectedLinkId!);
 
   DomainBox? get selected {
     for (final b in _boxes) {
       if (b.id == _selectedId) return b;
     }
     return null;
+  }
+
+  // ----------------------------------------------------------- save / load
+
+  /// Everything that gets saved (selection and tool are not part of it).
+  DiagramData snapshot() => DiagramData(
+        cols: _cols,
+        rows: _rows,
+        boxes: List.of(_boxes),
+        entities: List.of(_entities),
+        links: List.of(_links),
+      );
+
+  /// Replaces the whole diagram with [d] (already validated by
+  /// [parseDiagram]) and resets selection, tool and id counters.
+  void replaceDiagram(DiagramData d) {
+    _cols = d.cols;
+    _rows = d.rows;
+    _boxes
+      ..clear()
+      ..addAll(d.boxes);
+    _entities
+      ..clear()
+      ..addAll(d.entities);
+    _links
+      ..clear()
+      ..addAll(d.links);
+    _nextId = _nextAfter(_boxes.map((b) => b.id));
+    _nextEntityId = _nextAfter(_entities.map((e) => e.id));
+    _nextLinkId = _nextAfter(_links.map((l) => l.id));
+    _tool = EditorTool.select;
+    _selectedId = null;
+    _selectedEntityId = null;
+    _selectedLinkId = null;
+    _linkFromId = null;
+    notifyListeners();
+  }
+
+  /// One more than the highest trailing number among ids like `domain_7`.
+  static int _nextAfter(Iterable<String> ids) {
+    var max = 0;
+    for (final id in ids) {
+      final m = RegExp(r'(\d+)$').firstMatch(id);
+      final n = m == null ? 0 : int.parse(m.group(1)!);
+      if (n > max) max = n;
+    }
+    return max + 1;
   }
 
   // ------------------------------------------------------------------ grid
@@ -113,6 +201,10 @@ class EditorController extends ChangeNotifier {
             color: domainPalette.first,
           ));
           _nextId++;
+          _tool = EditorTool.select;
+          _selectedEntityId = null;
+          _selectedLinkId = null;
+          _linkFromId = null;
           _selectedId = id;
           notifyListeners();
           return true;
@@ -148,15 +240,267 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Deletes a domain together with its entity boxes and their arrows.
   void remove(String id) {
+    final gone = _entities.where((e) => e.domainId == id).map((e) => e.id).toSet();
+    _entities.removeWhere((e) => gone.contains(e.id));
+    _links.removeWhere((l) => gone.contains(l.from) || gone.contains(l.to));
     _boxes.removeWhere((b) => b.id == id);
     if (_selectedId == id) _selectedId = null;
+    if (gone.contains(_selectedEntityId)) _selectedEntityId = null;
+    if (gone.contains(_linkFromId)) _linkFromId = null;
+    if (_selectedLinkId != null && linkById(_selectedLinkId!) == null) {
+      _selectedLinkId = null;
+    }
     notifyListeners();
   }
 
+  /// Selects a domain (or clears the whole selection with null).
   void select(String? id) {
-    if (_selectedId == id) return;
+    if (_selectedId == id &&
+        _selectedEntityId == null &&
+        _selectedLinkId == null &&
+        _linkFromId == null) {
+      return;
+    }
     _selectedId = id;
+    _selectedEntityId = null;
+    _selectedLinkId = null;
+    _linkFromId = null;
+    notifyListeners();
+  }
+
+  // -------------------------------------------------------------- entities
+
+  EntityBox? entityById(String id) {
+    for (final e in _entities) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
+  /// Adds an entity box inside [domainId], cascaded so new boxes do not sit
+  /// exactly on top of each other, and selects it.
+  void addEntity(String domainId) {
+    if (!_boxes.any((b) => b.id == domainId)) return;
+    final n = _entities.where((e) => e.domainId == domainId).length;
+    final id = 'entity_$_nextEntityId';
+    _entities.add(EntityBox(
+      id: id,
+      domainId: domainId,
+      label: 'Entity $_nextEntityId',
+      fx: (0.05 + 0.15 * (n % 6)).clamp(0.0, 1.0),
+      fy: (0.1 + 0.22 * (n % 4)).clamp(0.0, 1.0),
+    ));
+    _nextEntityId++;
+    _selectedId = null;
+    _selectedLinkId = null;
+    _linkFromId = null;
+    _selectedEntityId = id;
+    notifyListeners();
+  }
+
+  void selectEntity(String id) {
+    if (_selectedEntityId == id &&
+        _selectedId == null &&
+        _selectedLinkId == null &&
+        _linkFromId == null) {
+      return;
+    }
+    _selectedId = null;
+    _selectedLinkId = null;
+    _linkFromId = null;
+    _selectedEntityId = id;
+    notifyListeners();
+  }
+
+  void moveEntity(String id, double fx, double fy) {
+    final i = _entities.indexWhere((e) => e.id == id);
+    if (i < 0) return;
+    final nx = fx.clamp(0.0, 1.0).toDouble();
+    final ny = fy.clamp(0.0, 1.0).toDouble();
+    if (_entities[i].fx == nx && _entities[i].fy == ny) return;
+    _entities[i] = _entities[i].copyWith(fx: nx, fy: ny);
+    notifyListeners();
+  }
+
+  void setEntityLabel(String id, String label) {
+    final i = _entities.indexWhere((e) => e.id == id);
+    if (i < 0) return;
+    _entities[i] = _entities[i].copyWith(label: label);
+    notifyListeners();
+  }
+
+  void setEntityColor(String id, Color color) {
+    final i = _entities.indexWhere((e) => e.id == id);
+    if (i < 0) return;
+    _entities[i] = _entities[i].copyWith(color: color);
+    notifyListeners();
+  }
+
+  void removeEntity(String id) {
+    _entities.removeWhere((e) => e.id == id);
+    _links.removeWhere((l) => l.from == id || l.to == id);
+    _selectedEntityId = null;
+    _linkFromId = null;
+    notifyListeners();
+  }
+
+  // ----------------------------------------------------------------- arrows
+
+  ArrowLink? linkById(String id) {
+    for (final l in _links) {
+      if (l.id == id) return l;
+    }
+    return null;
+  }
+
+  /// Arrow tool: first click picks the parent, second click the child (which
+  /// snaps back to the select tool). Clicking the parent again cancels.
+  void arrowToolTap(String entityId) {
+    final from = _linkFromId;
+    if (from == null) {
+      _linkFromId = entityId;
+      notifyListeners();
+    } else if (from == entityId) {
+      _linkFromId = null;
+      notifyListeners();
+    } else {
+      completeLink(entityId);
+    }
+  }
+
+  // ------------------------------------------------------------------ tools
+
+  EditorTool get tool => _tool;
+
+  /// Kind used for new arrows (and shown as the picker's current value).
+  LinkKind get newLinkKind => _newLinkKind;
+
+  bool get hasSelection =>
+      _selectedId != null || _selectedEntityId != null || _selectedLinkId != null;
+
+  /// Switches tool. Leaving the select tool clears the selection so no
+  /// context menu or handles linger.
+  void setTool(EditorTool t) {
+    if (_tool == t) return;
+    _tool = t;
+    _linkFromId = null;
+    if (t != EditorTool.select) {
+      _selectedId = null;
+      _selectedEntityId = null;
+      _selectedLinkId = null;
+    }
+    notifyListeners();
+  }
+
+  /// Esc: abandon a half-drawn arrow, otherwise return to the select tool.
+  void cancelTool() {
+    if (_linkFromId != null) {
+      _linkFromId = null;
+      notifyListeners();
+    } else {
+      setTool(EditorTool.select);
+    }
+  }
+
+  /// Picks the arrow kind for new arrows; also restyles the selected arrow.
+  void setArrowStyle(LinkKind kind) {
+    _newLinkKind = kind;
+    final l = selectedLink;
+    if (l != null) {
+      final i = _links.indexWhere((x) => x.id == l.id);
+      _links[i] = _links[i].copyWith(kind: kind);
+    }
+    notifyListeners();
+  }
+
+  /// Deletes whatever is selected (domain, box or arrow).
+  void deleteSelection() {
+    if (_selectedId != null) {
+      remove(_selectedId!);
+    } else if (_selectedEntityId != null) {
+      removeEntity(_selectedEntityId!);
+    } else if (_selectedLinkId != null) {
+      removeLink(_selectedLinkId!);
+    }
+  }
+
+  /// Label the next new box will get (lets the canvas size it up front).
+  String get nextEntityLabel => 'Entity $_nextEntityId';
+
+  /// Box tool: drops a new box in [domainId] at the given fractional
+  /// position, selects it and snaps back to the select tool.
+  void placeEntityAt(String domainId, double fx, double fy) {
+    if (!_boxes.any((b) => b.id == domainId)) return;
+    final id = 'entity_$_nextEntityId';
+    _entities.add(EntityBox(
+      id: id,
+      domainId: domainId,
+      label: nextEntityLabel,
+      fx: fx.clamp(0.0, 1.0).toDouble(),
+      fy: fy.clamp(0.0, 1.0).toDouble(),
+    ));
+    _nextEntityId++;
+    _tool = EditorTool.select;
+    _selectedId = null;
+    _selectedLinkId = null;
+    _linkFromId = null;
+    _selectedEntityId = id;
+    notifyListeners();
+  }
+
+  /// Finishes link mode: draws an elbow arrow from the pending parent to
+  /// [toId] (or selects the existing one) and selects it.
+  void completeLink(String toId) {
+    final from = _linkFromId;
+    if (from == null || from == toId || entityById(toId) == null) return;
+    var link = _links.cast<ArrowLink?>().firstWhere(
+          (l) => l!.from == from && l.to == toId,
+          orElse: () => null,
+        );
+    if (link == null) {
+      link = ArrowLink(
+        id: 'link_$_nextLinkId',
+        from: from,
+        to: toId,
+        kind: _newLinkKind,
+      );
+      _nextLinkId++;
+      _links.add(link);
+    }
+    _linkFromId = null;
+    _tool = EditorTool.select;
+    _selectedId = null;
+    _selectedEntityId = null;
+    _selectedLinkId = link.id;
+    notifyListeners();
+  }
+
+  void selectLink(String id) {
+    if (_selectedLinkId == id &&
+        _selectedId == null &&
+        _selectedEntityId == null &&
+        _linkFromId == null) {
+      return;
+    }
+    _selectedId = null;
+    _selectedEntityId = null;
+    _linkFromId = null;
+    _selectedLinkId = id;
+    notifyListeners();
+  }
+
+  void setLinkKind(String id, LinkKind kind) {
+    final i = _links.indexWhere((l) => l.id == id);
+    if (i < 0) return;
+    _links[i] = _links[i].copyWith(kind: kind);
+    notifyListeners();
+  }
+
+  void removeLink(String id) {
+    _links.removeWhere((l) => l.id == id);
+    if (_selectedLinkId == id) _selectedLinkId = null;
     notifyListeners();
   }
 }
