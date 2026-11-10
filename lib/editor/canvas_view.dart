@@ -46,9 +46,9 @@ double _entityWidth(String label, Rect domain) {
 
 /// Free space (in pixels) an entity's top-left can travel inside [domain].
 Size _entityRange(Rect domain, double width) => Size(
-      math.max(0, domain.width - 2 * _entPad - width),
-      math.max(0, domain.height - _entTop - _entPad - _entH),
-    );
+  math.max(0, domain.width - 2 * _entPad - width),
+  math.max(0, domain.height - _entTop - _entPad - _entH),
+);
 
 Rect _entityRect(Rect domain, EntityBox e) {
   final w = _entityWidth(e.label, domain);
@@ -60,6 +60,7 @@ Rect _entityRect(Rect domain, EntityBox e) {
     _entH,
   );
 }
+
 const double _handleHit = 16;
 const double _handleSize = 9;
 const double _gutter = 2;
@@ -104,8 +105,16 @@ class _CanvasViewState extends State<CanvasView> {
     final s = _dragStart;
     if (s == null) return;
     _dragAccum += delta;
-    final col = _clampInt(s.col + (_dragAccum.dx / cw).round(), 0, _c.cols - s.w);
-    final row = _clampInt(s.row + (_dragAccum.dy / ch).round(), 0, _c.rows - s.h);
+    final col = _clampInt(
+      s.col + (_dragAccum.dx / cw).round(),
+      0,
+      _c.cols - s.w,
+    );
+    final row = _clampInt(
+      s.row + (_dragAccum.dy / ch).round(),
+      0,
+      _c.rows - s.h,
+    );
     _c.tryPlace(s.id, col, row, s.w, s.h);
   }
 
@@ -123,9 +132,20 @@ class _CanvasViewState extends State<CanvasView> {
     _c.tryPlace(s.id, l, t, r - l, b - t);
   }
 
+  /// Key of the item whose edit popup is open ('d:', 'e:' or 'l:' + id).
+  /// The popup only opens on double-click and closes when the selection
+  /// moves elsewhere.
+  String? _menuKey;
+  String? _tappedLinkId;
+
+  void _openMenu(String key) {
+    setState(() => _menuKey = key);
+    _requestTitleFocus();
+  }
+
   void _focusTitle(String id) {
     _c.select(id);
-    _requestTitleFocus();
+    _openMenu('d:$id');
   }
 
   void _requestTitleFocus() {
@@ -171,194 +191,228 @@ class _CanvasViewState extends State<CanvasView> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _c,
-      builder: (context, _) => LayoutBuilder(builder: (context, cons) {
-        final grid = Rect.fromLTWH(
-          _margin,
-          _margin,
-          math.max(0, cons.maxWidth - 2 * _margin),
-          math.max(0, cons.maxHeight - 2 * _margin),
-        );
-        final cw = grid.width / _c.cols;
-        final ch = grid.height / _c.rows;
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, cons) {
+          final grid = Rect.fromLTWH(
+            _margin,
+            _margin,
+            math.max(0, cons.maxWidth - 2 * _margin),
+            math.max(0, cons.maxHeight - 2 * _margin),
+          );
+          final cw = grid.width / _c.cols;
+          final ch = grid.height / _c.rows;
 
-        Rect rectOf(DomainBox b) => Rect.fromLTWH(
-              grid.left + b.col * cw,
-              grid.top + b.row * ch,
-              b.w * cw,
-              b.h * ch,
-            ).deflate(_gutter);
+          Rect rectOf(DomainBox b) => Rect.fromLTWH(
+            grid.left + b.col * cw,
+            grid.top + b.row * ch,
+            b.w * cw,
+            b.h * ch,
+          ).deflate(_gutter);
 
-        final sel = _c.selected;
-        final tool = _c.tool;
+          final sel = _c.selected;
+          final tool = _c.tool;
 
-        final domainRects = {for (final b in _c.boxes) b.id: rectOf(b)};
-        final domainColors = {for (final b in _c.boxes) b.id: b.color};
-        final entRects = <String, Rect>{};
-        for (final e in _c.entities) {
-          final d = domainRects[e.domainId];
-          if (d != null) entRects[e.id] = _entityRect(d, e);
-        }
-        final arrows = _ArrowPainter(
-          entRects,
-          _c.links,
-          _c.selectedLinkId,
-        );
-        final selEntity = _c.selectedEntity;
-        final selLink = _c.selectedLink;
+          final domainRects = {for (final b in _c.boxes) b.id: rectOf(b)};
+          final domainColors = {for (final b in _c.boxes) b.id: b.color};
+          final entRects = <String, Rect>{};
+          for (final e in _c.entities) {
+            final d = domainRects[e.domainId];
+            if (d != null) entRects[e.id] = _entityRect(d, e);
+          }
+          final arrows = _ArrowPainter(entRects, _c.links, _c.selectedLinkId);
+          final selEntity = _c.selectedEntity;
+          final selLink = _c.selectedLink;
+          final selKey = sel != null
+              ? 'd:${sel.id}'
+              : selEntity != null
+              ? 'e:${selEntity.id}'
+              : selLink != null
+              ? 'l:${selLink.id}'
+              : null;
+          if (_menuKey != selKey) _menuKey = null;
+          final menuOpen = _menuKey != null;
 
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  _c.select(null);
-                },
-                child: CustomPaint(
-                  painter: _GridPainter(grid, _c.cols, _c.rows),
-                ),
-              ),
-            ),
-            for (final b in _c.boxes)
-              Positioned.fromRect(
-                key: ValueKey(b.id),
-                rect: rectOf(b),
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (d) {
-                    switch (tool) {
-                      case EditorTool.select:
-                        _c.select(b.id);
-                      case EditorTool.box:
-                        _placeBox(b, d.localPosition, rectOf(b));
-                      case EditorTool.arrow:
-                        break;
-                    }
+                  onTap: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    _c.select(null);
                   },
-                  onDoubleTap:
-                      tool == EditorTool.select ? () => _focusTitle(b.id) : null,
-                  onPanStart:
-                      tool == EditorTool.select ? (_) => _beginDrag(b) : null,
-                  onPanUpdate: tool == EditorTool.select
-                      ? (d) => _moveUpdate(d.delta, cw, ch)
-                      : null,
-                  onPanEnd:
-                      tool == EditorTool.select ? (_) => _dragStart = null : null,
-                  child: MouseRegion(
-                    cursor: switch (tool) {
-                      EditorTool.select => SystemMouseCursors.move,
-                      EditorTool.box => SystemMouseCursors.precise,
-                      EditorTool.arrow => SystemMouseCursors.basic,
-                    },
-                    child: _DomainBoxView(box: b, selected: b.id == sel?.id),
+                  child: CustomPaint(
+                    painter: _GridPainter(grid, _c.cols, _c.rows),
                   ),
                 ),
               ),
-            // Arrows sit above the domains and below the entity boxes. They
-            // only take part in hit testing right next to a line.
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.deferToChild,
-                onTapDown: (d) {
-                  final id = arrows.linkAt(d.localPosition);
-                  if (id != null) _c.selectLink(id);
-                },
-                child: CustomPaint(painter: arrows),
-              ),
-            ),
-            for (final e in _c.entities)
-              if (entRects[e.id] != null)
+              for (final b in _c.boxes)
                 Positioned.fromRect(
-                  key: ValueKey('ent_${e.id}'),
-                  rect: entRects[e.id]!,
+                  key: ValueKey(b.id),
+                  rect: rectOf(b),
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTapDown: (_) => _entityTap(e),
+                    onTapDown: (d) {
+                      switch (tool) {
+                        case EditorTool.select:
+                          _c.select(b.id);
+                        case EditorTool.box:
+                          _placeBox(b, d.localPosition, rectOf(b));
+                        case EditorTool.arrow:
+                          break;
+                      }
+                    },
                     onDoubleTap: tool == EditorTool.select
-                        ? () {
-                            _c.selectEntity(e.id);
-                            _requestTitleFocus();
-                          }
+                        ? () => _focusTitle(b.id)
                         : null,
                     onPanStart: tool == EditorTool.select
-                        ? (_) => _c.selectEntity(e.id)
+                        ? (_) => _beginDrag(b)
                         : null,
                     onPanUpdate: tool == EditorTool.select
-                        ? (d) => _entityMove(
-                            e.id, d.delta, domainRects[e.domainId]!)
+                        ? (d) => _moveUpdate(d.delta, cw, ch)
+                        : null,
+                    onPanEnd: tool == EditorTool.select
+                        ? (_) => _dragStart = null
                         : null,
                     child: MouseRegion(
                       cursor: switch (tool) {
                         EditorTool.select => SystemMouseCursors.move,
-                        EditorTool.arrow => SystemMouseCursors.click,
-                        EditorTool.box => SystemMouseCursors.basic,
+                        EditorTool.box => SystemMouseCursors.precise,
+                        EditorTool.arrow => SystemMouseCursors.basic,
                       },
-                      child: _EntityBoxView(
-                        entity: e,
-                        color: e.color ?? domainColors[e.domainId]!,
-                        selected: e.id == selEntity?.id,
-                        linkSource: e.id == _c.linkFromId,
+                      child: _DomainBoxView(
+                        box: b,
+                        selected: b.id == sel?.id,
+                        editing: menuOpen && b.id == sel?.id,
                       ),
                     ),
                   ),
                 ),
-            if (sel != null) ...[
-              for (final h in _handles)
-                _buildHandle(sel, rectOf(sel), h, cw, ch),
-              _placeMenu(
-                key: 'menu_${sel.id}',
-                anchor: rectOf(sel),
-                height: _menuHeight,
-                cons: cons,
-                child: _MiniMenu(
-                  key: ValueKey('menu_body_${sel.id}'),
-                  box: sel,
-                  controller: _c,
-                  titleFocus: _titleFocus,
+              // Arrows sit above the domains and below the entity boxes. They
+              // only take part in hit testing right next to a line.
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.deferToChild,
+                  onTapDown: (d) {
+                    final id = arrows.linkAt(d.localPosition);
+                    _tappedLinkId = id;
+                    if (id != null) _c.selectLink(id);
+                  },
+                  onDoubleTap: () {
+                    final id = _tappedLinkId;
+                    if (id == null) return;
+                    _c.selectLink(id);
+                    _openMenu('l:$id');
+                  },
+                  child: CustomPaint(painter: arrows),
                 ),
               ),
+              for (final e in _c.entities)
+                if (entRects[e.id] != null)
+                  Positioned.fromRect(
+                    key: ValueKey('ent_${e.id}'),
+                    rect: entRects[e.id]!,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (_) => _entityTap(e),
+                      onDoubleTap: tool == EditorTool.select
+                          ? () {
+                              _c.selectEntity(e.id);
+                              _openMenu('e:${e.id}');
+                            }
+                          : null,
+                      onPanStart: tool == EditorTool.select
+                          ? (_) => _c.selectEntity(e.id)
+                          : null,
+                      onPanUpdate: tool == EditorTool.select
+                          ? (d) => _entityMove(
+                              e.id,
+                              d.delta,
+                              domainRects[e.domainId]!,
+                            )
+                          : null,
+                      child: MouseRegion(
+                        cursor: switch (tool) {
+                          EditorTool.select => SystemMouseCursors.move,
+                          EditorTool.arrow => SystemMouseCursors.click,
+                          EditorTool.box => SystemMouseCursors.basic,
+                        },
+                        child: _EntityBoxView(
+                          entity: e,
+                          color: e.color ?? domainColors[e.domainId]!,
+                          selected: e.id == selEntity?.id,
+                          editing: menuOpen && e.id == selEntity?.id,
+                          linkSource: e.id == _c.linkFromId,
+                        ),
+                      ),
+                    ),
+                  ),
+              if (sel != null) ...[
+                for (final h in _handles)
+                  _buildHandle(sel, rectOf(sel), h, cw, ch),
+                if (menuOpen)
+                  _placeMenu(
+                    key: 'menu_${sel.id}',
+                    anchor: rectOf(sel),
+                    height: _menuHeight,
+                    cons: cons,
+                    child: _MiniMenu(
+                      key: ValueKey('menu_body_${sel.id}'),
+                      box: sel,
+                      controller: _c,
+                      titleFocus: _titleFocus,
+                    ),
+                  ),
+              ],
+              if (menuOpen &&
+                  selEntity != null &&
+                  entRects[selEntity.id] != null)
+                _placeMenu(
+                  key: 'emenu_${selEntity.id}',
+                  anchor: entRects[selEntity.id]!,
+                  height: _menuHeight,
+                  cons: cons,
+                  child: _EntityMenu(
+                    key: ValueKey('emenu_body_${selEntity.id}'),
+                    entity: selEntity,
+                    color: selEntity.color ?? domainColors[selEntity.domainId]!,
+                    controller: _c,
+                    titleFocus: _titleFocus,
+                  ),
+                ),
+              if (menuOpen &&
+                  selLink != null &&
+                  entRects[selLink.from] != null &&
+                  entRects[selLink.to] != null)
+                _placeMenu(
+                  key: 'lmenu_${selLink.id}',
+                  anchor: Rect.fromPoints(
+                    entRects[selLink.from]!.center,
+                    entRects[selLink.to]!.center,
+                  ),
+                  height: _linkMenuHeight,
+                  cons: cons,
+                  child: _LinkMenu(
+                    key: ValueKey('lmenu_body_${selLink.id}'),
+                    link: selLink,
+                    controller: _c,
+                  ),
+                ),
             ],
-            if (selEntity != null && entRects[selEntity.id] != null)
-              _placeMenu(
-                key: 'emenu_${selEntity.id}',
-                anchor: entRects[selEntity.id]!,
-                height: _menuHeight,
-                cons: cons,
-                child: _EntityMenu(
-                  key: ValueKey('emenu_body_${selEntity.id}'),
-                  entity: selEntity,
-                  color: selEntity.color ?? domainColors[selEntity.domainId]!,
-                  controller: _c,
-                  titleFocus: _titleFocus,
-                ),
-              ),
-            if (selLink != null &&
-                entRects[selLink.from] != null &&
-                entRects[selLink.to] != null)
-              _placeMenu(
-                key: 'lmenu_${selLink.id}',
-                anchor: Rect.fromPoints(
-                  entRects[selLink.from]!.center,
-                  entRects[selLink.to]!.center,
-                ),
-                height: _linkMenuHeight,
-                cons: cons,
-                child: _LinkMenu(
-                  key: ValueKey('lmenu_body_${selLink.id}'),
-                  link: selLink,
-                  controller: _c,
-                ),
-              ),
-          ],
-        );
-      }),
+          );
+        },
+      ),
     );
   }
 
   Widget _buildHandle(
-      DomainBox box, Rect rect, _HandleSpec h, double cw, double ch) {
+    DomainBox box,
+    Rect rect,
+    _HandleSpec h,
+    double cw,
+    double ch,
+  ) {
     final px = rect.left + (h.ax + 1) / 2 * rect.width;
     final py = rect.top + (h.ay + 1) / 2 * rect.height;
     return Positioned(
@@ -424,17 +478,51 @@ const double _linkMenuHeight = 52;
 
 // ------------------------------------------------------------- entity boxes
 
+/// Hatch strength when a box is merely selected, and while its popup is open
+/// (quieter, so the popup is what the eye lands on).
+const double _hatchSelected = 0.22;
+const double _hatchEditing = 0.07;
+
+/// Diagonal hatch drawn inside a selected box, in the box's own colour.
+class _HatchPainter extends CustomPainter {
+  const _HatchPainter(this.color, {this.spacing = 7, this.alpha = 0.22});
+
+  final Color color;
+  final double spacing;
+  final double alpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: alpha)
+      ..strokeWidth = 1;
+    for (double x = -size.height; x < size.width; x += spacing) {
+      canvas.drawLine(
+        Offset(x, size.height),
+        Offset(x + size.height, 0),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HatchPainter old) =>
+      old.color != color || old.spacing != spacing || old.alpha != alpha;
+}
+
 class _EntityBoxView extends StatelessWidget {
   const _EntityBoxView({
     required this.entity,
     required this.color,
     required this.selected,
+    required this.editing,
     required this.linkSource,
   });
 
   final EntityBox entity;
   final Color color;
   final bool selected;
+  final bool editing;
   final bool linkSource;
 
   @override
@@ -457,31 +545,48 @@ class _EntityBoxView extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 3,
-            margin: const EdgeInsets.symmetric(vertical: 1),
-            color: color,
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              child: Text(
-                empty ? 'Untitled' : entity.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Segoe UI',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  fontStyle: empty ? FontStyle.italic : FontStyle.normal,
-                  color: empty ? const Color(0xFF9A9AA3) : color,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: Stack(
+          children: [
+            if (selected)
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _HatchPainter(
+                    color,
+                    spacing: 5,
+                    alpha: editing ? _hatchEditing : _hatchSelected,
+                  ),
                 ),
               ),
+            Row(
+              children: [
+                Container(
+                  width: 3,
+                  margin: const EdgeInsets.symmetric(vertical: 1),
+                  color: color,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    child: Text(
+                      empty ? 'Untitled' : entity.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Segoe UI',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        fontStyle: empty ? FontStyle.italic : FontStyle.normal,
+                        color: empty ? const Color(0xFF9A9AA3) : color,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -568,8 +673,9 @@ class _EntityMenu extends StatefulWidget {
 }
 
 class _EntityMenuState extends State<_EntityMenu> {
-  late final TextEditingController _label =
-      TextEditingController(text: widget.entity.label);
+  late final TextEditingController _label = TextEditingController(
+    text: widget.entity.label,
+  );
 
   @override
   void dispose() {
@@ -601,8 +707,10 @@ class _EntityMenuState extends State<_EntityMenu> {
                       isDense: true,
                       hintText: 'Box name',
                       border: OutlineInputBorder(),
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
                     ),
                     onChanged: (v) => c.setEntityLabel(e.id, v),
                   ),
@@ -677,7 +785,8 @@ class _LinkMenu extends StatelessWidget {
                 color: link.kind == kind ? _arrowSelected : null,
                 style: link.kind == kind
                     ? IconButton.styleFrom(
-                        backgroundColor: const Color(0x1F5B1FA6))
+                        backgroundColor: const Color(0x1F5B1FA6),
+                      )
                     : null,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => controller.setLinkKind(link.id, kind),
@@ -731,10 +840,15 @@ const _handles = <_HandleSpec>[
 // --------------------------------------------------------------- domain box
 
 class _DomainBoxView extends StatelessWidget {
-  const _DomainBoxView({required this.box, required this.selected});
+  const _DomainBoxView({
+    required this.box,
+    required this.selected,
+    required this.editing,
+  });
 
   final DomainBox box;
   final bool selected;
+  final bool editing;
 
   @override
   Widget build(BuildContext context) {
@@ -756,6 +870,15 @@ class _DomainBoxView extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: Stack(
           children: [
+            if (selected)
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _HatchPainter(
+                    box.color,
+                    alpha: editing ? _hatchEditing : _hatchSelected,
+                  ),
+                ),
+              ),
             Positioned(
               left: 0,
               right: 0,
@@ -804,8 +927,9 @@ class _MiniMenu extends StatefulWidget {
 }
 
 class _MiniMenuState extends State<_MiniMenu> {
-  late final TextEditingController _title =
-      TextEditingController(text: widget.box.title);
+  late final TextEditingController _title = TextEditingController(
+    text: widget.box.title,
+  );
 
   @override
   void dispose() {
@@ -836,8 +960,10 @@ class _MiniMenuState extends State<_MiniMenu> {
                       isDense: true,
                       hintText: 'Domain title',
                       border: OutlineInputBorder(),
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
                     ),
                     onChanged: (v) => widget.controller.setTitle(box.id, v),
                   ),
