@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "grid": {
+    "cols": 10,
+    "rows": 10
+  },
+  "domains": [
+    {
+      "id": "domain_1",
+      "title": "Time Periods",
+      "col": 0,
+      "row": 0,
+      "w": 4,
+      "h": 3,
+      "color": "#5B1FA6"
+    }
+  ],
+  "entities": [
+    {
+      "id": "entity_1",
+      "domain": "domain_1",
+      "label": "Year Period",
+      "fx": 0.15816766060350437,
+      "fy": 0.0,
+      "color": null
+    },
+    {
+      "id": "entity_2",
+      "domain": "domain_1",
+      "label": "Quarter Period",
+      "fx": 0.3870780724808011,
+      "fy": 0.3652300949598247,
+      "color": null
+    },
+    {
+      "id": "entity_3",
+      "domain": "domain_1",
+      "label": "Month Period",
+      "fx": 0.5997158590556989,
+      "fy": 0.7304601899196494,
+      "color": null
+    },
+    {
+      "id": "entity_4",
+      "domain": "domain_1",
+      "label": "Day Period",
+      "fx": 0.8395667130655726,
+      "fy": 1.0,
+      "color": null
+    },
+    {
+      "id": "entity_5",
+      "domain": "domain_1",
+      "label": "Week Period",
+      "fx": 0.8589082743209598,
+      "fy": 0.349283967865875,
+      "color": null
+    }
+  ],
+  "links": [
+    {
+      "id": "link_1",
+      "from": "entity_1",
+      "to": "entity_2"
+    },
+    {
+      "id": "link_2",
+      "from": "entity_2",
+      "to": "entity_3"
+    },
+    {
+      "id": "link_5",
+      "from": "entity_3",
+      "to": "entity_4"
+    },
+    {
+      "id": "link_6",
+      "from": "entity_5",
+      "to": "entity_4",
+      "firstVertical": false
+    }
+  ]
+}

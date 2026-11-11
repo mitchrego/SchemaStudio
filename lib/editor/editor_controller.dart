@@ -2,7 +2,6 @@ import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 
-import '../schema/models.dart' show LinkKind;
 import 'diagram_json.dart';
 import 'domain_box.dart';
 import 'entity_box.dart';
@@ -34,7 +33,7 @@ class EditorController extends ChangeNotifier {
   int _nextEntityId = 1;
   int _nextLinkId = 1;
   EditorTool _tool = EditorTool.select;
-  LinkKind _newLinkKind = LinkKind.elbow;
+  bool _newLinkDashed = false;
 
   // At most one of these is set at a time (see select / selectEntity /
   // selectLink); _linkFromId is the pending parent while drawing an arrow.
@@ -393,9 +392,6 @@ class EditorController extends ChangeNotifier {
 
   EditorTool get tool => _tool;
 
-  /// Kind used for new arrows (and shown as the picker's current value).
-  LinkKind get newLinkKind => _newLinkKind;
-
   bool get hasSelection =>
       _selectedId != null ||
       _selectedEntityId != null ||
@@ -425,13 +421,14 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  /// Picks the arrow kind for new arrows; also restyles the selected arrow.
-  void setArrowStyle(LinkKind kind) {
-    _newLinkKind = kind;
+  /// Whether new arrows are dashed; also applies to the selected arrow.
+  bool get newLinkDashed => _newLinkDashed;
+  void setNewLinkDashed(bool dashed) {
+    _newLinkDashed = dashed;
     final l = selectedLink;
     if (l != null) {
-      final i = _links.indexWhere((x) => x.id == l.id);
-      _links[i] = _links[i].copyWith(kind: kind);
+      setLinkDashed(l.id, dashed);
+      return;
     }
     notifyListeners();
   }
@@ -473,25 +470,20 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Finishes link mode: draws an elbow arrow from the pending parent to
-  /// [toId] (or selects the existing one) and selects it.
+  /// Finishes link mode: draws an arrow from the pending parent to [toId] and
+  /// selects it. Several arrows may join the same two boxes; the canvas routes
+  /// them on opposite sides (see mirroredLinks).
   void completeLink(String toId) {
     final from = _linkFromId;
     if (from == null || from == toId || entityById(toId) == null) return;
-    var link = _links.cast<ArrowLink?>().firstWhere(
-      (l) => l!.from == from && l.to == toId,
-      orElse: () => null,
+    final link = ArrowLink(
+      id: 'link_$_nextLinkId',
+      from: from,
+      to: toId,
+      dashed: _newLinkDashed,
     );
-    if (link == null) {
-      link = ArrowLink(
-        id: 'link_$_nextLinkId',
-        from: from,
-        to: toId,
-        kind: _newLinkKind,
-      );
-      _nextLinkId++;
-      _links.add(link);
-    }
+    _nextLinkId++;
+    _links.add(link);
     _linkFromId = null;
     _tool = EditorTool.select;
     _selectedId = null;
@@ -514,10 +506,73 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setLinkKind(String id, LinkKind kind) {
+  /// Returns the arrow to automatic end points and bend.
+  void resetLinkRouting(String id) {
     final i = _links.indexWhere((l) => l.id == id);
     if (i < 0) return;
-    _links[i] = _links[i].copyWith(kind: kind);
+    _links[i] = _links[i].copyWith(
+      fromAnchor: null,
+      toAnchor: null,
+      firstVertical: null,
+    );
+    notifyListeners();
+  }
+
+  /// Picks which way the arrow's single bend goes (null = automatic).
+  void setLinkFirstVertical(String id, bool? firstVertical) {
+    final i = _links.indexWhere((l) => l.id == id);
+    if (i < 0 || _links[i].firstVertical == firstVertical) return;
+    _links[i] = _links[i].copyWith(firstVertical: firstVertical);
+    notifyListeners();
+  }
+
+  /// Colour for the arrow; null restores the default.
+  void setLinkColor(String id, Color? color) {
+    final i = _links.indexWhere((l) => l.id == id);
+    if (i < 0) return;
+    _links[i] = _links[i].copyWith(color: color);
+    notifyListeners();
+  }
+
+  void setLinkHead(String id, bool head) {
+    final i = _links.indexWhere((l) => l.id == id);
+    if (i < 0) return;
+    _links[i] = _links[i].copyWith(head: head);
+    notifyListeners();
+  }
+
+  /// Makes the arrow dashed or solid.
+  void setLinkDashed(String id, bool dashed) {
+    final i = _links.indexWhere((l) => l.id == id);
+    if (i < 0) return;
+    _links[i] = _links[i].copyWith(dashed: dashed);
+    notifyListeners();
+  }
+
+  /// Pins one end of the arrow to [anchor] on [entityId] (which may be a
+  /// different box than before). Ignored if it would join a box to itself.
+  void setLinkEnd(
+    String id, {
+    required bool isFrom,
+    required String entityId,
+    required Anchor anchor,
+  }) {
+    final i = _links.indexWhere((l) => l.id == id);
+    if (i < 0 || entityById(entityId) == null) return;
+    final l = _links[i];
+    final from = isFrom ? entityId : l.from;
+    final to = isFrom ? l.to : entityId;
+    if (from == to) return;
+    final next = isFrom
+        ? l.copyWith(from: from, fromAnchor: anchor)
+        : l.copyWith(to: to, toAnchor: anchor);
+    if (next.from == l.from &&
+        next.to == l.to &&
+        next.fromAnchor == l.fromAnchor &&
+        next.toAnchor == l.toAnchor) {
+      return;
+    }
+    _links[i] = next;
     notifyListeners();
   }
 

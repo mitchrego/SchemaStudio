@@ -4,11 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:schema_studio/editor/diagram_json.dart';
 import 'package:schema_studio/editor/editor_controller.dart';
 import 'package:schema_studio/editor/editor_page.dart';
+import 'package:schema_studio/editor/entity_box.dart';
+import 'package:schema_studio/editor/link_routing.dart';
 import 'package:schema_studio/main.dart';
-import 'package:schema_studio/schema/models.dart' show LinkKind;
 import 'package:schema_studio/schema/schema_data.dart';
 
 void main() {
+  routingTests();
   group('reference schema data', () {
     test('every relationship references existing entities', () {
       final ids = referenceSchema.entities.map((e) => e.id).toSet();
@@ -119,14 +121,14 @@ void main() {
     test('arrow tool: parent, then child; snaps back to select', () {
       final c = twoBoxes()..setTool(EditorTool.arrow);
       final a = c.entities[0].id, b = c.entities[1].id;
-      c.setArrowStyle(LinkKind.curve);
+      c.setNewLinkDashed(true);
       c.arrowToolTap(a);
       expect(c.linkFromId, a);
       c.arrowToolTap(b);
       expect(c.linkFromId, isNull);
       expect(c.tool, EditorTool.select);
       final l = c.links.single;
-      expect((l.from, l.to, l.kind), (a, b, LinkKind.curve));
+      expect((l.from, l.to, l.dashed), (a, b, true));
       expect(c.selectedLinkId, l.id);
     });
 
@@ -143,12 +145,12 @@ void main() {
       expect(c.tool, EditorTool.select);
     });
 
-    test('arrow style restyles the selected arrow; delete + cascade', () {
+    test('dashed restyles the selected arrow; delete + cascade', () {
       final c = twoBoxes()..setTool(EditorTool.arrow);
       c.arrowToolTap(c.entities[0].id);
       c.arrowToolTap(c.entities[1].id);
-      c.setArrowStyle(LinkKind.vertical);
-      expect(c.links.single.kind, LinkKind.vertical);
+      c.setNewLinkDashed(true);
+      expect(c.links.single.dashed, isTrue);
       c.deleteSelection();
       expect(c.links, isEmpty);
 
@@ -172,10 +174,20 @@ void main() {
         ..placeEntityAt(d, 0.25, 0.5)
         ..placeEntityAt(d, 0.75, 0.5);
       c.setEntityColor(c.entities.first.id, const Color(0xFFD0312D));
-      c.setArrowStyle(LinkKind.curve);
+      c.setNewLinkDashed(true);
       c.setTool(EditorTool.arrow);
       c.arrowToolTap(c.entities[0].id);
       c.arrowToolTap(c.entities[1].id);
+      final id = c.links.single.id;
+      c.setLinkEnd(
+        id,
+        isFrom: true,
+        entityId: c.entities[0].id,
+        anchor: const Anchor(1, 0.5),
+      );
+      c.setLinkFirstVertical(id, true);
+      c.setLinkColor(id, const Color(0xFF1E6FD0));
+      c.setLinkHead(id, false);
       c.setTitle(d, 'Budget "Q1"');
       return c;
     }
@@ -186,13 +198,22 @@ void main() {
         ..replaceDiagram(parseDiagram(encodeDiagram(a.snapshot())));
       expect(b.cols, a.cols);
       expect(b.rows, a.rows);
-      expect(b.boxes.map((x) => (x.id, x.title, x.col, x.row, x.w, x.h, x.color)),
-          a.boxes.map((x) => (x.id, x.title, x.col, x.row, x.w, x.h, x.color)));
       expect(
-          b.entities.map((x) => (x.id, x.domainId, x.label, x.fx, x.fy, x.color)),
-          a.entities.map((x) => (x.id, x.domainId, x.label, x.fx, x.fy, x.color)));
+        b.boxes.map((x) => (x.id, x.title, x.col, x.row, x.w, x.h, x.color)),
+        a.boxes.map((x) => (x.id, x.title, x.col, x.row, x.w, x.h, x.color)),
+      );
+      expect(
+        b.entities.map((x) => (x.id, x.domainId, x.label, x.fx, x.fy, x.color)),
+        a.entities.map((x) => (x.id, x.domainId, x.label, x.fx, x.fy, x.color)),
+      );
       expect(b.entities[1].color, isNull, reason: 'follows the domain');
-      expect(b.links.single.kind, LinkKind.curve);
+      final l = b.links.single;
+      expect(l.dashed, isTrue);
+      expect(l.head, isFalse);
+      expect(l.firstVertical, isTrue);
+      expect(l.color, const Color(0xFF1E6FD0));
+      expect(l.fromAnchor, const Anchor(1, 0.5));
+      expect(l.toAnchor, isNull);
       expect(b.hasSelection, isFalse);
     });
 
@@ -209,28 +230,43 @@ void main() {
     test('malformed files are rejected with a message', () {
       final good = encodeDiagram(sample().snapshot());
       void bad(String text, Pattern msg) => expect(
-            () => parseDiagram(text),
-            throwsA(isA<FormatException>()
-                .having((e) => e.message, 'message', matches(msg))),
-          );
+        () => parseDiagram(text),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            matches(msg),
+          ),
+        ),
+      );
       bad('not json', 'not valid JSON');
       bad('[]', 'must be an object');
       bad(good.replaceFirst('"version": 1', '"version": 2'), 'Unsupported');
       bad(good.replaceFirst('"cols": 10', '"cols": 99'), 'cols');
-      bad(good.replaceFirst('"domain": "domain_1"', '"domain": "nope"'),
-          'unknown domain');
-      bad(good.replaceFirst('"from": "entity_1"', '"from": "entity_9"'),
-          'existing boxes');
-      bad(good.replaceFirst('"kind": "curve"', '"kind": "wavy"'), 'unknown kind');
-      bad(good.replaceFirst('"color": "#5B1FA6"', '"color": "purple"'),
-          'colour');
+      bad(
+        good.replaceFirst('"domain": "domain_1"', '"domain": "nope"'),
+        'unknown domain',
+      );
+      bad(
+        good.replaceFirst('"from": "entity_1"', '"from": "entity_9"'),
+        'existing boxes',
+      );
+      bad(
+        good.replaceFirst('"firstVertical": true', '"firstVertical": "wavy"'),
+        'malformed',
+      );
+      bad(
+        good.replaceFirst('"color": "#5B1FA6"', '"color": "purple"'),
+        'colour',
+      );
       bad(good.replaceFirst('"fx": 0.25', '"fx": 7'), 'fx');
     });
   });
 
   group('EditorPage', () {
-    testWidgets('Add domain creates a box; columns stepper works',
-        (tester) async {
+    testWidgets('Add domain creates a box; columns stepper works', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -248,8 +284,9 @@ void main() {
       expect(find.text('11'), findsWidgets);
     });
 
-    testWidgets('drag moves a box and a handle resizes it, snapped to cells',
-        (tester) async {
+    testWidgets('drag moves a box and a handle resizes it, snapped to cells', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -274,7 +311,9 @@ void main() {
 
       // Widen by one cell using the right-edge handle.
       await tester.drag(
-          find.byKey(const ValueKey('handle_1_0')), const Offset(cw, 0));
+        find.byKey(const ValueKey('handle_1_0')),
+        const Offset(cw, 0),
+      );
       await tester.pump();
       expect(tester.getSize(box).width - size0.width, closeTo(cw, 0.5));
       expect(tester.getSize(box).height, closeTo(size0.height, 0.5));
@@ -284,6 +323,96 @@ void main() {
       await tester.pump();
       expect(tester.getTopRight(box).dx, lessThanOrEqualTo(1400 - 16));
       await tester.pump(const Duration(milliseconds: 500)); // flush timers
+    });
+  });
+}
+
+void routingTests() {
+  group('arrow routing', () {
+    const a = Rect.fromLTWH(0, 0, 100, 26);
+
+    test('side by side: straight across between facing edges', () {
+      const b = Rect.fromLTWH(200, 0, 100, 26);
+      final r = routeLink(a, b);
+      expect(r.start, const Offset(100, 13));
+      expect(r.end, const Offset(200, 13));
+      expect(r.dir, const Offset(1, 0));
+    });
+
+    test('off to the side and below: one bend, enters from above', () {
+      const b = Rect.fromLTWH(200, 100, 100, 26);
+      final r = routeLink(a, b);
+      expect(r.start, const Offset(100, 13));
+      expect(r.end, const Offset(250, 100));
+      expect(r.corner, const Offset(250, 13));
+      expect(r.dir, const Offset(0, 1));
+      expect(r.vertical, isFalse);
+    });
+
+    test('flipping takes the opposite corner', () {
+      const b = Rect.fromLTWH(200, 100, 100, 26);
+      final r = routeLink(a, b, firstVertical: true);
+      expect(r.corner, const Offset(100, 100));
+      expect(r.altCorner, const Offset(250, 13));
+    });
+
+    test('a second arrow between the same boxes takes the mirrored side', () {
+      const b = Rect.fromLTWH(200, 100, 100, 26);
+      final rects = {'a': a, 'b': b};
+      const first = ArrowLink(id: 'l1', from: 'a', to: 'b');
+      const second = ArrowLink(id: 'l2', from: 'a', to: 'b');
+      const third = ArrowLink(id: 'l3', from: 'a', to: 'b');
+      final m = mirroredLinks([first, second, third], rects);
+      expect(m['l1'], isNull);
+      expect(m['l2'], isTrue);
+      expect(m['l3'], isNull, reason: 'both sides taken: stacks on the first');
+      final r = routeLink(a, b, mirror: true);
+      expect(r.start, const Offset(50, 26));
+      expect(r.end, const Offset(200, 113));
+      expect(r.corner, const Offset(50, 113));
+    });
+
+    test('a reverse arrow already lands on the other side', () {
+      const b = Rect.fromLTWH(200, 100, 100, 26);
+      final rects = {'a': a, 'b': b};
+      final m = mirroredLinks(const [
+        ArrowLink(id: 'l1', from: 'a', to: 'b'),
+        ArrowLink(id: 'l2', from: 'b', to: 'a'),
+      ], rects);
+      expect(m, isEmpty);
+      final fwd = routeLink(a, b, mirror: true);
+      final back = routeLink(b, a);
+      expect(
+        (back.start, back.end, back.corner),
+        (fwd.end, fwd.start, fwd.corner),
+      );
+    });
+
+    test('boxes in a row: the second arrow runs along the bottom corners', () {
+      const b = Rect.fromLTWH(200, 0, 100, 26);
+      final m = mirroredLinks(
+        const [
+          ArrowLink(id: 'l1', from: 'a', to: 'b'),
+          ArrowLink(id: 'l2', from: 'a', to: 'b'),
+        ],
+        {'a': a, 'b': b},
+      );
+      expect(m['l2'], isTrue);
+      final r = routeLink(a, b, mirror: true);
+      expect((r.start, r.end), (const Offset(100, 26), const Offset(200, 26)));
+    });
+
+    test('pinned ends sit on corners / edge middles', () {
+      const b = Rect.fromLTWH(200, 100, 100, 26);
+      final r = routeLink(
+        a,
+        b,
+        fromAnchor: const Anchor(0, 0),
+        toAnchor: const Anchor(0, 0.5),
+      );
+      expect(r.start, const Offset(0, 0));
+      expect(r.end, const Offset(200, 113));
+      expect(r.vertical, isTrue, reason: 'enters the left edge sideways');
     });
   });
 }

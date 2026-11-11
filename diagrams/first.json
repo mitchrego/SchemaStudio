@@ -9,7 +9,7 @@
       "id": "domain_1",
       "title": "Domain 1",
       "col": 0,
-      "row": 0,
+      "row": 1,
       "w": 4,
       "h": 3,
       "color": "#5B1FA6"
@@ -20,32 +20,24 @@
       "id": "entity_1",
       "domain": "domain_1",
       "label": "Year Period",
-      "fx": 0.20182987478241265,
-      "fy": 0.0219138056975898,
+      "fx": 0.15816766060350437,
+      "fy": 0.0,
       "color": null
     },
     {
       "id": "entity_2",
       "domain": "domain_1",
       "label": "Quarter Period",
-      "fx": 0.3631625138470934,
-      "fy": 0.3471656144981642,
+      "fx": 0.3870780724808011,
+      "fy": 0.3652300949598247,
       "color": null
     },
     {
       "id": "entity_3",
       "domain": "domain_1",
       "label": "Month Period",
-      "fx": 0.5494741782622181,
-      "fy": 0.7030679327976627,
-      "color": null
-    },
-    {
-      "id": "entity_4",
-      "domain": "domain_1",
-      "label": "Entity 4",
-      "fx": 0.7668328135674759,
-      "fy": 0.0219138056975898,
+      "fx": 0.5997158590556989,
+      "fy": 0.7304601899196494,
       "color": null
     }
   ],
@@ -53,20 +45,26 @@
     {
       "id": "link_1",
       "from": "entity_1",
-      "to": "entity_2",
-      "kind": "elbow"
+      "to": "entity_2"
     },
     {
       "id": "link_2",
       "from": "entity_2",
-      "to": "entity_3",
-      "kind": "elbow"
+      "to": "entity_3"
     },
     {
-      "id": "link_3",
-      "from": "entity_2",
-      "to": "entity_4",
-      "kind": "curve"
+      "id": "link_4",
+      "from": "entity_3",
+      "to": "entity_1",
+      "fromAnchor": [
+        0.5,
+        0.0
+      ],
+      "toAnchor": [
+        1.0,
+        0.5
+      ],
+      "dashed": true
     }
   ]
 }

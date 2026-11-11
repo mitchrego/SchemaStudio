@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -6,7 +7,9 @@ import 'package:flutter/services.dart';
 
 import 'canvas_view.dart';
 import 'diagram_files.dart';
+import 'diagram_json.dart';
 import 'editor_controller.dart';
+import 'server_storage.dart';
 import 'toolbox.dart';
 
 /// Toolbar (grid size, Add domain) above the grid canvas.
@@ -87,7 +90,8 @@ class _EditorPageState extends State<EditorPage> {
     _toast('Saved $path');
   });
 
-  Future<void> _open() => _guarded(() async {
+  /// Asks before a loaded diagram replaces a non-empty one.
+  Future<bool> _confirmReplace() async {
     if (_controller.boxes.isNotEmpty) {
       final ok = await showDialog<bool>(
         context: context,
@@ -108,8 +112,13 @@ class _EditorPageState extends State<EditorPage> {
           ],
         ),
       );
-      if (ok != true) return;
+      return ok == true;
     }
+    return true;
+  }
+
+  Future<void> _open() => _guarded(() async {
+    if (!await _confirmReplace()) return;
     final opened = await openDiagramJson();
     if (opened == null) return;
     _controller.replaceDiagram(opened.data);
@@ -117,8 +126,8 @@ class _EditorPageState extends State<EditorPage> {
     _toast('Opened ${opened.path}');
   });
 
-  Future<void> _exportPng() => _guarded(() async {
-    // Capture the canvas as shown, without selection handles or menus.
+  /// The canvas as a PNG, without selection handles, menus or grid lines.
+  Future<Uint8List> _capturePng() async {
     FocusManager.instance.primaryFocus?.unfocus();
     _controller
       ..setTool(EditorTool.select)
@@ -140,12 +149,163 @@ class _EditorPageState extends State<EditorPage> {
       _controller.gridVisible = true;
     }
     if (data == null) throw StateError('could not encode PNG');
-    final path = await savePng(
-      data.buffer.asUint8List(),
-      suggestedName: _baseName,
-    );
+    return data.buffer.asUint8List();
+  }
+
+  Future<void> _exportPng() => _guarded(() async {
+    final png = await _capturePng();
+    final path = await savePng(png, suggestedName: _baseName);
     if (path == null) return;
     _toast('Exported $path');
+  });
+
+  // ------------------------------------------------------------ server store
+
+  /// Access token for the server: TP_TOKEN, else typed in once per session.
+  /// It is only kept in memory, never written to disk.
+  String? _token = _fromEnv('TP_TOKEN');
+  final String _serverUrl = _fromEnv('TP_BASE_URL') ?? defaultServerUrl;
+
+  static String? _fromEnv(String name) {
+    final v = Platform.environment[name]?.trim();
+    return v == null || v.isEmpty ? null : v;
+  }
+
+  Future<ServerStorage?> _server() async {
+    if (_token == null) {
+      final ctl = TextEditingController();
+      final entered = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Targetprocess access token'),
+          content: SizedBox(
+            width: 380,
+            child: TextField(
+              controller: ctl,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(
+                helperText: 'Kept in memory for this session only.',
+                helperMaxLines: 2,
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctl.text),
+              child: const Text('Connect'),
+            ),
+          ],
+        ),
+      );
+      ctl.dispose();
+      if (entered == null || entered.trim().isEmpty) return null;
+      _token = entered.trim();
+    }
+    return ServerStorage(baseUrl: _serverUrl, token: _token!);
+  }
+
+  /// Runs a server call; a rejected token is forgotten so the next attempt
+  /// asks for it again.
+  Future<void> _serverGuarded(Future<void> Function() action) =>
+      _guarded(() async {
+        try {
+          await action();
+        } on ServerStorageException catch (e) {
+          if (e.unauthorized) _token = null;
+          rethrow;
+        }
+      });
+
+  Future<String?> _askName() async {
+    final ctl = TextEditingController(text: _baseName);
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Save to server'),
+          content: SizedBox(
+            width: 380,
+            child: TextField(
+              controller: ctl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Diagram name',
+                helperText:
+                    'Saved as private to your Targetprocess user. An existing '
+                    'diagram with this name is overwritten.',
+                helperMaxLines: 3,
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctl.text),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      ctl.dispose();
+    }
+  }
+
+  Future<void> _saveToServer() => _serverGuarded(() async {
+    final server = await _server();
+    if (server == null) return;
+    final name = await _askName();
+    if (name == null) return;
+    final key = ServerStorage.keyFor(name);
+    final json = encodeDiagram(_controller.snapshot());
+    final png = await _capturePng();
+    final withPng = await server.save(key, json, png: png);
+    _baseName = key;
+    _toast(
+      withPng
+          ? 'Saved "$key" to the server'
+          : 'Saved "$key" to the server (image too large, left out)',
+    );
+  });
+
+  Future<void> _openFromServer() => _serverGuarded(() async {
+    final server = await _server();
+    if (server == null) return;
+    final keys = await server.list();
+    if (keys.isEmpty) {
+      _toast('Nothing saved on the server yet');
+      return;
+    }
+    if (!mounted) return;
+    final key = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Open from server'),
+        children: [
+          for (final k in keys)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, k),
+              child: Text(k),
+            ),
+        ],
+      ),
+    );
+    if (key == null) return;
+    if (!await _confirmReplace()) return;
+    final stored = await server.load(key);
+    _controller.replaceDiagram(parseDiagram(stored.json));
+    _baseName = key;
+    _toast('Opened "$key" from the server');
   });
 
   void _addDomain() {
@@ -169,6 +329,8 @@ class _EditorPageState extends State<EditorPage> {
             onOpen: _open,
             onSave: _save,
             onExportPng: _exportPng,
+            onOpenServer: _openFromServer,
+            onSaveServer: _saveToServer,
           ),
           Expanded(
             child: LayoutBuilder(
@@ -225,12 +387,16 @@ class _Toolbar extends StatelessWidget {
     required this.onOpen,
     required this.onSave,
     required this.onExportPng,
+    required this.onOpenServer,
+    required this.onSaveServer,
   });
 
   final EditorController controller;
   final VoidCallback onOpen;
   final VoidCallback onSave;
   final VoidCallback onExportPng;
+  final VoidCallback onOpenServer;
+  final VoidCallback onSaveServer;
 
   @override
   Widget build(BuildContext context) {
@@ -283,6 +449,17 @@ class _Toolbar extends StatelessWidget {
                   onPressed: onOpen,
                   icon: const Icon(Icons.folder_open, size: 18),
                   label: const Text('Open'),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Open a diagram stored in Targetprocess',
+                  onPressed: onOpenServer,
+                  icon: const Icon(Icons.cloud_download_outlined, size: 20),
+                ),
+                IconButton(
+                  tooltip: 'Save the diagram (JSON + image) to Targetprocess',
+                  onPressed: onSaveServer,
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 20),
                 ),
                 const SizedBox(width: 4),
                 Tooltip(

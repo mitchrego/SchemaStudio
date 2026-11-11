@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
-import '../schema/models.dart' show LinkKind;
 import 'domain_box.dart';
 import 'entity_box.dart';
+import 'link_routing.dart' show kSnapAnchors;
 
 /// Version written to, and required from, saved diagram files.
 const int diagramVersion = 1;
@@ -59,7 +59,18 @@ String encodeDiagram(DiagramData d) {
     ],
     'links': [
       for (final l in d.links)
-        {'id': l.id, 'from': l.from, 'to': l.to, 'kind': l.kind.name},
+        {
+          'id': l.id,
+          'from': l.from,
+          'to': l.to,
+          if (l.fromAnchor != null)
+            'fromAnchor': [l.fromAnchor!.ax, l.fromAnchor!.ay],
+          if (l.toAnchor != null) 'toAnchor': [l.toAnchor!.ax, l.toAnchor!.ay],
+          if (l.firstVertical != null) 'firstVertical': l.firstVertical,
+          if (l.dashed) 'dashed': true,
+          if (l.color != null) 'color': _hex(l.color!),
+          if (!l.head) 'head': false,
+        },
     ],
   };
   return const JsonEncoder.withIndent('  ').convert(map);
@@ -96,6 +107,21 @@ double _unit(Map<String, Object?> m, String key) {
     throw FormatException('"$key" must be between 0 and 1.');
   }
   return v;
+}
+
+/// Optional `[ax, ay]` snap point; each value must be 0, 0.5 or 1 and the
+/// point must lie on the box outline.
+Anchor? _anchor(Map<String, Object?> m, String key, String linkId) {
+  final v = m[key];
+  if (v == null) return null;
+  const ok = [0.0, 0.5, 1.0];
+  if (v is List<Object?> && v.length == 2 && v[0] is num && v[1] is num) {
+    final a = Anchor((v[0] as num).toDouble(), (v[1] as num).toDouble());
+    if (kSnapAnchors.contains(a) && ok.contains(a.ax) && ok.contains(a.ay)) {
+      return a;
+    }
+  }
+  throw FormatException('Arrow "$linkId" has an invalid "$key".');
 }
 
 final RegExp _hexColor = RegExp(r'^#[0-9A-Fa-f]{6}$');
@@ -196,7 +222,6 @@ DiagramData parseDiagram(String text) {
     final id = _req<String>(m, 'id');
     final from = _req<String>(m, 'from');
     final to = _req<String>(m, 'to');
-    final kindName = _req<String>(m, 'kind');
     if (id.isEmpty || links.any((l) => l.id == id)) {
       throw FormatException('Arrow id "$id" is empty or duplicated.');
     }
@@ -207,14 +232,32 @@ DiagramData parseDiagram(String text) {
         'Arrow "$id" must join two different, existing boxes.',
       );
     }
-    if (links.any((l) => l.from == from && l.to == to)) {
-      throw FormatException('Arrow "$id" repeats an existing arrow.');
+    // 'aux' is the name an earlier version of this file format used.
+    final dashed = m['dashed'] ?? m['aux'] ?? false;
+    final fv = m['firstVertical'];
+    final head = m['head'] ?? true;
+    final lc = m['color'];
+    if (dashed is! bool ||
+        head is! bool ||
+        (fv != null && fv is! bool) ||
+        (lc != null && lc is! String)) {
+      throw FormatException(
+        'Arrow "$id" has a malformed dashed, head, firstVertical or color.',
+      );
     }
-    final kind = LinkKind.values.where((k) => k.name == kindName);
-    if (kind.isEmpty) {
-      throw FormatException('Arrow "$id" has unknown kind "$kindName".');
-    }
-    links.add(ArrowLink(id: id, from: from, to: to, kind: kind.first));
+    links.add(
+      ArrowLink(
+        id: id,
+        from: from,
+        to: to,
+        fromAnchor: _anchor(m, 'fromAnchor', id),
+        toAnchor: _anchor(m, 'toAnchor', id),
+        dashed: dashed,
+        firstVertical: fv as bool?,
+        head: head,
+        color: lc == null ? null : _color(lc as String),
+      ),
+    );
   }
 
   return DiagramData(

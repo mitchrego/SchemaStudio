@@ -7,7 +7,6 @@ import 'editor_controller.dart';
 import 'entity_box.dart';
 import 'link_routing.dart';
 import 'palette.dart';
-import 'toolbox.dart' show kLinkKindOptions;
 
 const double _margin = 16;
 const double _menuWidth = 244;
@@ -18,9 +17,9 @@ const double _menuHeight = 96;
 const double _entMinW = 48;
 const double _entH = 26;
 const double _entPad = 8;
-const double _entTop = 32;
+const double _entTop = 27;
 const Color _arrowColor = Color(0xFF8A8A98);
-const Color _arrowSelected = Color(0xFF5B1FA6);
+const Color _arrowSelected = Color(0xFFE02424);
 const Color _linkSourceColor = Color(0xFFF0802B);
 
 const TextStyle _entLabelStyle = TextStyle(
@@ -42,6 +41,20 @@ double _entityWidth(String label, Rect domain) {
   )..layout();
   final cap = math.max(0.0, domain.width - 2 * _entPad);
   return math.min(math.max(_entMinW, tp.width + 38), cap);
+}
+
+/// Boxes snap to multiples of this many pixels inside their domain.
+const double _entSnap = 20;
+
+/// Snaps [px] (distance from the start of an axis whose free space is [range]
+/// pixels long) to the box grid and returns it as a 0..1 fraction. The far end
+/// of the range is also a snap point, so a box can always sit against it.
+double _snapFraction(double px, double range) {
+  if (range <= 0) return 0;
+  final v = px.clamp(0.0, range).toDouble();
+  var s = (v / _entSnap).round() * _entSnap;
+  if (range - v < _entSnap / 2 || s > range) s = range;
+  return s / range;
 }
 
 /// Free space (in pixels) an entity's top-left can travel inside [domain].
@@ -248,19 +261,38 @@ class _CanvasViewState extends State<CanvasView> {
     final r = _entityRange(domainRect, w);
     _c.placeEntityAt(
       b.id,
-      r.width > 0 ? (local.dx - _entPad - w / 2) / r.width : 0,
-      r.height > 0 ? (local.dy - _entTop - _entH / 2) / r.height : 0,
+      _snapFraction(local.dx - _entPad - w / 2, r.width),
+      _snapFraction(local.dy - _entTop - _entH / 2, r.height),
     );
+  }
+
+  /// Where the dragged box's top-left would be (pixels from the domain's
+  /// free-space origin) if it were not snapped, so small drags still add up.
+  Offset _entityDragRaw = Offset.zero;
+
+  /// Box being dragged; the snap grid shows in its domain meanwhile.
+  String? _draggingEntityId;
+
+  void _entityMoveEnd() {
+    if (_draggingEntityId != null) setState(() => _draggingEntityId = null);
+  }
+
+  void _entityMoveStart(EntityBox e, Rect domainRect) {
+    setState(() => _draggingEntityId = e.id);
+    _c.selectEntity(e.id);
+    final range = _entityRange(domainRect, _entityWidth(e.label, domainRect));
+    _entityDragRaw = Offset(e.fx * range.width, e.fy * range.height);
   }
 
   void _entityMove(String id, Offset delta, Rect domainRect) {
     final e = _c.entityById(id);
     if (e == null) return;
     final range = _entityRange(domainRect, _entityWidth(e.label, domainRect));
+    _entityDragRaw += delta;
     _c.moveEntity(
       id,
-      range.width > 0 ? e.fx + delta.dx / range.width : e.fx,
-      range.height > 0 ? e.fy + delta.dy / range.height : e.fy,
+      _snapFraction(_entityDragRaw.dx, range.width),
+      _snapFraction(_entityDragRaw.dy, range.height),
     );
   }
 
@@ -296,7 +328,13 @@ class _CanvasViewState extends State<CanvasView> {
             final d = domainRects[e.domainId];
             if (d != null) entRects[e.id] = _entityRect(d, e);
           }
-          final arrows = _ArrowPainter(entRects, _c.links, _c.selectedLinkId);
+          final mirrors = mirroredLinks(_c.links, entRects);
+          final arrows = _ArrowPainter(
+            entRects,
+            _c.links,
+            _c.selectedLinkId,
+            mirrors,
+          );
           final selEntity = _c.selectedEntity;
           final selLink = _c.selectedLink;
           final selKey = sel != null
@@ -309,7 +347,23 @@ class _CanvasViewState extends State<CanvasView> {
           if (_menuKey != selKey) _menuKey = null;
           final menuOpen = _menuKey != null;
 
+          final snapGrids = <_SnapGrid>[];
+          final dragged = _draggingEntityId == null
+              ? null
+              : _c.entityById(_draggingEntityId!);
+          for (final b in _c.boxes) {
+            final d = domainRects[b.id]!;
+            if (!(dragged != null && dragged.domainId == b.id) &&
+                tool != EditorTool.box) {
+              continue;
+            }
+            snapGrids.add(
+              _SnapGrid(Offset(d.left + _entPad, d.top + _entTop), d, b.color),
+            );
+          }
+
           return Stack(
+            key: _stackKey,
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
@@ -371,6 +425,14 @@ class _CanvasViewState extends State<CanvasView> {
                     ),
                   ),
                 ),
+              // Snap grid for box positions: shown in the domain a box is being
+              // dragged in, and in every domain while the Box tool is active.
+              if (snapGrids.isNotEmpty)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(painter: _SnapGridPainter(snapGrids)),
+                  ),
+                ),
               // Arrows sit above the domains and below the entity boxes. They
               // only take part in hit testing right next to a line.
               Positioned.fill(
@@ -405,8 +467,10 @@ class _CanvasViewState extends State<CanvasView> {
                             }
                           : null,
                       onPanStart: tool == EditorTool.select
-                          ? (_) => _c.selectEntity(e.id)
+                          ? (_) => _entityMoveStart(e, domainRects[e.domainId]!)
                           : null,
+                      onPanEnd: (_) => _entityMoveEnd(),
+                      onPanCancel: _entityMoveEnd,
                       onPanUpdate: tool == EditorTool.select
                           ? (d) => _entityMove(
                               e.id,
@@ -430,6 +494,24 @@ class _CanvasViewState extends State<CanvasView> {
                       ),
                     ),
                   ),
+              if (tool == EditorTool.select &&
+                  selLink != null &&
+                  entRects[selLink.from] != null &&
+                  entRects[selLink.to] != null) ...[
+                if (_draggingEnd)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _SnapMarkerPainter(entRects.values.toList()),
+                      ),
+                    ),
+                  ),
+                ..._linkEndHandles(
+                  selLink,
+                  entRects,
+                  mirrors[selLink.id] ?? false,
+                ),
+              ],
               if (sel != null) ...[
                 for (final h in _handles)
                   _buildHandle(sel, rectOf(sel), h, cw, ch),
@@ -487,6 +569,138 @@ class _CanvasViewState extends State<CanvasView> {
           );
         },
       ),
+    );
+  }
+
+  bool _draggingEnd = false;
+  final GlobalKey _stackKey = GlobalKey();
+
+  /// Pointer position in the canvas stack's coordinates. (A drag's own
+  /// localPosition is measured against where the handle was when the drag
+  /// began, so it goes wrong once the handle snaps somewhere else.)
+  Offset _toCanvas(Offset global) {
+    final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    return box == null ? global : box.globalToLocal(global);
+  }
+
+  /// Radius within which a dragged arrow end snaps to a corner / edge middle.
+  static const double _snapRadius = 60;
+  static const double _endHandle = 16;
+  static const double _endDot = 10;
+
+  /// Drag handles on the selected arrow: both ends (round, snap to box
+  /// corners / edge middles) and the control point (square, slides the middle
+  /// segment).
+  List<Widget> _linkEndHandles(
+    ArrowLink link,
+    Map<String, Rect> rects,
+    bool mirror,
+  ) {
+    final route = routeLink(
+      rects[link.from]!,
+      rects[link.to]!,
+      fromAnchor: link.fromAnchor,
+      toAnchor: link.toAnchor,
+      firstVertical: link.firstVertical,
+      mirror: mirror,
+    );
+    Widget handle(
+      String name,
+      Offset at,
+      void Function(Offset pointer) onMove, {
+      bool square = false,
+      bool snapping = false,
+    }) {
+      final topLeft = at - const Offset(_endHandle / 2, _endHandle / 2);
+      void setDragging(bool v) {
+        if (snapping) setState(() => _draggingEnd = v);
+      }
+
+      return Positioned(
+        key: ValueKey('lh_${link.id}_$name'),
+        left: topLeft.dx,
+        top: topLeft.dy,
+        width: _endHandle,
+        height: _endHandle,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => setDragging(true),
+          onPanEnd: (_) => setDragging(false),
+          onPanCancel: () => setDragging(false),
+          onPanUpdate: (d) => onMove(_toCanvas(d.globalPosition)),
+          child: MouseRegion(
+            cursor: square
+                ? SystemMouseCursors.move
+                : SystemMouseCursors.precise,
+            // The grab area stays 16px; only the drawn dot is small.
+            child: Center(
+              child: SizedBox(
+                width: _endDot,
+                height: _endDot,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: square ? _arrowSelected : Colors.white,
+                    shape: square ? BoxShape.rectangle : BoxShape.circle,
+                    borderRadius: square ? BorderRadius.circular(2) : null,
+                    border: Border.all(color: _arrowSelected, width: 1.5),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return [
+      handle(
+        'from',
+        route.start,
+        (p) => _dragLinkEnd(link.id, true, p, rects),
+        snapping: true,
+      ),
+      handle(
+        'to',
+        route.end,
+        (p) => _dragLinkEnd(link.id, false, p, rects),
+        snapping: true,
+      ),
+      handle('ctrl', route.corner, (p) {
+        // Flip when the pointer is nearer the other possible bend.
+        if ((p - route.altCorner).distance < (p - route.corner).distance) {
+          _c.setLinkFirstVertical(link.id, !route.vertical);
+        }
+      }, square: true),
+    ];
+  }
+
+  /// Moves one end of [linkId] to the snap point nearest [pointer], if one is
+  /// close enough.
+  void _dragLinkEnd(
+    String linkId,
+    bool isFrom,
+    Offset pointer,
+    Map<String, Rect> rects,
+  ) {
+    String? bestId;
+    Anchor? bestAnchor;
+    var best = _snapRadius;
+    rects.forEach((id, r) {
+      for (final a in kSnapAnchors) {
+        final dist = (anchorPoint(r, a) - pointer).distance;
+        if (dist <= best) {
+          best = dist;
+          bestId = id;
+          bestAnchor = a;
+        }
+      }
+    });
+    if (bestId == null) return;
+    _c.setLinkEnd(
+      linkId,
+      isFrom: isFrom,
+      entityId: bestId!,
+      anchor: bestAnchor!,
     );
   }
 
@@ -558,7 +772,7 @@ class _CanvasViewState extends State<CanvasView> {
   }
 }
 
-const double _linkMenuHeight = 52;
+const double _linkMenuHeight = 88;
 
 // ------------------------------------------------------------- entity boxes
 
@@ -679,17 +893,27 @@ class _EntityBoxView extends StatelessWidget {
 // ------------------------------------------------------------------- arrows
 
 class _ArrowPainter extends CustomPainter {
-  _ArrowPainter(this.rects, this.links, this.selectedId);
+  _ArrowPainter(this.rects, this.links, this.selectedId, this.mirrors);
 
   final Map<String, Rect> rects;
   final List<ArrowLink> links;
   final String? selectedId;
 
+  /// Arrows drawn on the mirrored side (see mirroredLinks).
+  final Map<String, bool> mirrors;
+
   LinkRoute? _route(ArrowLink l) {
     final a = rects[l.from];
     final b = rects[l.to];
     if (a == null || b == null) return null;
-    return routeLink(a, b, l.kind);
+    return routeLink(
+      a,
+      b,
+      fromAnchor: l.fromAnchor,
+      toAnchor: l.toAnchor,
+      firstVertical: l.firstVertical,
+      mirror: mirrors[l.id] ?? false,
+    );
   }
 
   /// Id of the arrow closest to [p] within a few pixels, or null.
@@ -717,21 +941,44 @@ class _ArrowPainter extends CustomPainter {
       final r = _route(l);
       if (r == null) continue;
       final selected = l.id == selectedId;
-      final color = selected ? _arrowSelected : _arrowColor;
-      canvas.drawPath(
-        r.path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = selected ? 2.5 : 1.5
-          ..strokeJoin = StrokeJoin.round
-          ..color = color,
-      );
-      paintArrowHead(canvas, r, Paint()..color = color);
+      final color = selected ? _arrowSelected : (l.color ?? _arrowColor);
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = selected ? 2.5 : 1.5
+        ..strokeJoin = StrokeJoin.round
+        ..color = color;
+      if (l.dashed) {
+        paintDashed(canvas, r.path, stroke);
+      } else {
+        canvas.drawPath(r.path, stroke);
+      }
+      if (l.head) paintArrowHead(canvas, r, Paint()..color = color);
     }
   }
 
   @override
   bool shouldRepaint(covariant _ArrowPainter old) => true;
+}
+
+/// Small dots on every box's corners and edge middles, shown while an arrow
+/// end is being dragged.
+class _SnapMarkerPainter extends CustomPainter {
+  _SnapMarkerPainter(this.rects);
+
+  final List<Rect> rects;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = _arrowSelected.withValues(alpha: 0.55);
+    for (final r in rects) {
+      for (final a in kSnapAnchors) {
+        canvas.drawCircle(anchorPoint(r, a), 3, p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SnapMarkerPainter old) => true;
 }
 
 // -------------------------------------------------------------- entity menu
@@ -861,35 +1108,89 @@ class _LinkMenu extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       color: Colors.white,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            for (final (kind, icon, tip) in kLinkKindOptions)
-              IconButton(
-                tooltip: tip,
-                icon: Icon(icon, size: 20),
-                isSelected: link.kind == kind,
-                color: link.kind == kind ? _arrowSelected : null,
-                style: link.kind == kind
-                    ? IconButton.styleFrom(
-                        backgroundColor: const Color(0x1F5B1FA6),
-                      )
-                    : null,
-                visualDensity: VisualDensity.compact,
-                onPressed: () => controller.setLinkKind(link.id, kind),
-              ),
-            const Spacer(),
-            IconButton(
-              tooltip: 'Delete arrow',
-              icon: const Icon(Icons.delete_outline, size: 20),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => controller.removeLink(link.id),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Reset route (automatic ends and bend)',
+                  icon: const Icon(Icons.restart_alt, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => controller.resetLinkRouting(link.id),
+                ),
+                IconButton(
+                  tooltip: link.head ? 'Hide arrowhead' : 'Show arrowhead',
+                  icon: Icon(
+                    link.head ? Icons.arrow_right_alt : Icons.remove,
+                    size: 18,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => controller.setLinkHead(link.id, !link.head),
+                ),
+                IconButton(
+                  tooltip: link.dashed
+                      ? 'Dashed - click for solid'
+                      : 'Solid - click for dashed',
+                  icon: Icon(
+                    Icons.more_horiz,
+                    size: 18,
+                    color: link.dashed ? _arrowSelected : null,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () =>
+                      controller.setLinkDashed(link.id, !link.dashed),
+                ),
+                IconButton(
+                  tooltip: 'Delete arrow',
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => controller.removeLink(link.id),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Default color',
+                  child: GestureDetector(
+                    onTap: () => controller.setLinkColor(link.id, null),
+                    child: _swatch(_arrowColor, link.color == null),
+                  ),
+                ),
+                for (final sw in domainPalette)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Tooltip(
+                      message: 'Arrow color',
+                      child: GestureDetector(
+                        onTap: () => controller.setLinkColor(link.id, sw),
+                        child: _swatch(sw, link.color == sw),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ),
       ),
     );
   }
+
+  static Widget _swatch(Color c, bool on) => Container(
+    width: 18,
+    height: 18,
+    decoration: BoxDecoration(
+      color: c,
+      shape: BoxShape.circle,
+      border: Border.all(
+        color: on ? const Color(0xFF2B2B33) : Colors.transparent,
+        width: 2,
+      ),
+    ),
+  );
 }
 
 // ------------------------------------------------------------------ handles
@@ -974,17 +1275,22 @@ class _DomainBoxView extends StatelessWidget {
               child: ColoredBox(color: box.color),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 11, 12, 0),
-              child: Text(
-                empty ? 'Untitled domain' : box.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Segoe UI',
-                  fontSize: 12,
-                  fontWeight: empty ? FontWeight.w400 : FontWeight.w700,
-                  fontStyle: empty ? FontStyle.italic : FontStyle.normal,
-                  color: empty ? const Color(0xFF9A9AA3) : box.color,
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              // Full width so the title can be right-justified.
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  empty ? 'Untitled domain' : box.title,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Segoe UI',
+                    fontSize: 12,
+                    fontWeight: empty ? FontWeight.w400 : FontWeight.w700,
+                    fontStyle: empty ? FontStyle.italic : FontStyle.normal,
+                    color: empty ? const Color(0xFF9A9AA3) : box.color,
+                  ),
                 ),
               ),
             ),
@@ -1109,6 +1415,43 @@ class _MiniMenuState extends State<_MiniMenu> {
 }
 
 // --------------------------------------------------------------------- grid
+
+/// The snap lattice of one domain: [origin] is where a box's top-left sits at
+/// its smallest position, and the dots fill all of [area] on that lattice.
+class _SnapGrid {
+  const _SnapGrid(this.origin, this.area, this.color);
+
+  final Offset origin;
+  final Rect area;
+  final Color color;
+}
+
+class _SnapGridPainter extends CustomPainter {
+  _SnapGridPainter(this.grids);
+
+  final List<_SnapGrid> grids;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final g in grids) {
+      final p = Paint()..color = g.color.withValues(alpha: 0.28);
+      final first = Offset(
+        g.origin.dx -
+            ((g.origin.dx - g.area.left) / _entSnap).floor() * _entSnap,
+        g.origin.dy -
+            ((g.origin.dy - g.area.top) / _entSnap).floor() * _entSnap,
+      );
+      for (var x = first.dx; x <= g.area.right; x += _entSnap) {
+        for (var y = first.dy; y <= g.area.bottom; y += _entSnap) {
+          canvas.drawCircle(Offset(x, y), 1.3, p);
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SnapGridPainter old) => true;
+}
 
 class _GridPainter extends CustomPainter {
   _GridPainter(this.grid, this.cols, this.rows, this.showLines);

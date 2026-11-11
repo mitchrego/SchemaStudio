@@ -1,15 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../schema/models.dart' show LinkKind;
 import 'editor_controller.dart';
-
-/// Arrow kinds offered in the toolbox and in the arrow context menu.
-const List<(LinkKind, IconData, String)> kLinkKindOptions = [
-  (LinkKind.elbow, Icons.subdirectory_arrow_right, 'Elbow (tree)'),
-  (LinkKind.straight, Icons.arrow_right_alt, 'Straight'),
-  (LinkKind.vertical, Icons.south, 'Vertical'),
-  (LinkKind.curve, Icons.moving, 'Curve'),
-];
 
 const Color _accent = Color(0xFF5B1FA6);
 const double toolboxWidth = 164;
@@ -44,7 +35,7 @@ class Toolbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
-    final shownKind = c.selectedLink?.kind ?? c.newLinkKind;
+    final dashed = c.selectedLink?.dashed ?? c.newLinkDashed;
     return Material(
       elevation: 8,
       borderRadius: BorderRadius.circular(12),
@@ -106,34 +97,12 @@ class Toolbox extends StatelessWidget {
               onTap: () => c.setTool(EditorTool.arrow),
             ),
             const Divider(height: 1),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(12, 6, 12, 0),
-              child: Text(
-                'Arrow style',
-                style: TextStyle(fontSize: 11, color: Color(0xFF6A6A73)),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  for (final (kind, icon, tip) in kLinkKindOptions)
-                    Expanded(
-                      child: IconButton(
-                        tooltip: tip,
-                        icon: Icon(icon, size: 18),
-                        color: shownKind == kind ? _accent : null,
-                        style: shownKind == kind
-                            ? IconButton.styleFrom(
-                                backgroundColor: const Color(0x1F5B1FA6),
-                              )
-                            : null,
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => c.setArrowStyle(kind),
-                      ),
-                    ),
-                ],
-              ),
+            _ToolButton(
+              icon: Icons.more_horiz,
+              label: 'Dashed',
+              tooltip: 'Draw new arrows dashed (or restyle the selected one)',
+              active: dashed,
+              onTap: () => c.setNewLinkDashed(!dashed),
             ),
             const Divider(height: 1),
             _ToolButton(

@@ -257,8 +257,9 @@ class SchemaPainter extends CustomPainter {
       Offset(rect.left + leftPad, rect.center.dy - tp.height / 2),
     );
 
-    if (isPill)
+    if (isPill) {
       _paintPersonIcon(canvas, Offset(rect.left + 11, rect.center.dy), e.color);
+    }
   }
 
   void _paintPersonIcon(Canvas canvas, Offset c, Color color) {

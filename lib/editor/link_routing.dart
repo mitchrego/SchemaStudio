@@ -1,16 +1,36 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import '../schema/models.dart' show LinkKind;
+import 'entity_box.dart' show Anchor, ArrowLink;
 
-/// A routed arrow: the stroke path plus where it ends and which way it points
-/// (unit vector), so the arrowhead can be drawn.
+/// A routed arrow: the stroke path, its end points, which way the last
+/// segment points (unit vector, for the arrowhead) and the corner, which is
+/// the arrow's control point.
 class LinkRoute {
-  const LinkRoute(this.path, this.end, this.dir);
+  const LinkRoute({
+    required this.path,
+    required this.start,
+    required this.end,
+    required this.dir,
+    required this.corner,
+    required this.vertical,
+  });
 
   final Path path;
+  final Offset start;
   final Offset end;
   final Offset dir;
+
+  /// The single 90 degree bend. Dragging it to the opposite corner of the
+  /// rectangle spanned by the end points flips the arrow.
+  final Offset corner;
+
+  /// True when the first segment is vertical (the arrow leaves up / down).
+  final bool vertical;
+
+  /// The bend the arrow would have if it were flipped.
+  Offset get altCorner =>
+      vertical ? Offset(end.dx, start.dy) : Offset(start.dx, end.dy);
 }
 
 Offset _unit(Offset v) {
@@ -18,75 +38,246 @@ Offset _unit(Offset v) {
   return d == 0 ? const Offset(1, 0) : v / d;
 }
 
-LinkRoute _line(Offset p0, Offset p1) => LinkRoute(
-  Path()
-    ..moveTo(p0.dx, p0.dy)
-    ..lineTo(p1.dx, p1.dy),
-  p1,
-  _unit(p1 - p0),
-);
-
-LinkRoute _vertical(Rect a, Rect b) {
+/// Default end points, always on snap points (edge middles), chosen so one
+/// 90 degree bend joins them without cutting through either box.
+///
+/// - side by side: straight across between the facing edges;
+/// - one box clearly above / below and off to the side: leave sideways, enter
+///   the child from above / below;
+/// - stacked: leave the bottom / top, enter the child's side.
+({Offset p0, Offset p1, bool vertical}) _auto(
+  Rect a,
+  Rect b, {
+  bool mirror = false,
+}) {
+  final hSep = b.left >= a.right || b.right <= a.left;
+  final vSep = b.top >= a.bottom || b.bottom <= a.top;
+  final right = b.center.dx >= a.center.dx;
   final down = b.center.dy >= a.center.dy;
-  return _line(
-    Offset(a.center.dx, down ? a.bottom : a.top),
-    Offset(b.center.dx, down ? b.top : b.bottom),
+  final sideA = Offset(right ? a.right : a.left, a.center.dy);
+  final topA = Offset(a.center.dx, down ? a.bottom : a.top);
+
+  if (mirror) {
+    // The opposite L between the same two boxes: leave the other axis and
+    // enter the other side of the child.
+    if (hSep && vSep) {
+      return (
+        p0: topA,
+        p1: Offset(right ? b.left : b.right, b.center.dy),
+        vertical: true,
+      );
+    }
+    if (vSep && (right ? b.center.dx > a.right : b.center.dx < a.left)) {
+      return (
+        p0: sideA,
+        p1: Offset(b.center.dx, down ? b.top : b.bottom),
+        vertical: false,
+      );
+    }
+    // No clean second L (boxes in a row or stacked): run alongside the first
+    // arrow, between the corners instead of the edge middles.
+    if (hSep) {
+      return (
+        p0: Offset(sideA.dx, a.bottom),
+        p1: Offset(right ? b.left : b.right, b.bottom),
+        vertical: false,
+      );
+    }
+    return (
+      p0: Offset(a.right, topA.dy),
+      p1: Offset(b.right, down ? b.top : b.bottom),
+      vertical: true,
+    );
+  }
+
+  if (hSep && !vSep) {
+    return (
+      p0: sideA,
+      p1: Offset(right ? b.left : b.right, b.center.dy),
+      vertical: false,
+    );
+  }
+  if (hSep) {
+    return (
+      p0: sideA,
+      p1: Offset(b.center.dx, down ? b.top : b.bottom),
+      vertical: false,
+    );
+  }
+  if (vSep) {
+    // Enter the child's side only if that side is clear of the parent's
+    // centre line; otherwise the bend would cut through the child.
+    final sideB = right ? b.left > a.center.dx : b.right < a.center.dx;
+    if (sideB) {
+      return (
+        p0: topA,
+        p1: Offset(right ? b.left : b.right, b.center.dy),
+        vertical: true,
+      );
+    }
+    return (
+      p0: topA,
+      p1: Offset(b.center.dx, down ? b.top : b.bottom),
+      vertical: true,
+    );
+  }
+  return (p0: a.center, p1: b.center, vertical: false);
+}
+
+/// Whether an edge-middle anchor sits on a left / right edge (true) or a
+/// top / bottom edge (false); null for corners and no anchor.
+bool? _onSideEdge(Anchor? an) {
+  if (an == null) return null;
+  if (an.ay == 0.5) return true;
+  if (an.ax == 0.5) return false;
+  return null;
+}
+
+/// Path through [pts] with the corners rounded by up to [r].
+Path _rounded(List<Offset> pts, double r) {
+  final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+  for (var i = 1; i < pts.length - 1; i++) {
+    final prev = pts[i - 1], cur = pts[i], next = pts[i + 1];
+    final rr = math.min(
+      r,
+      math.min((cur - prev).distance, (next - cur).distance) / 2,
+    );
+    final a = cur + _unit(prev - cur) * rr;
+    final b = cur + _unit(next - cur) * rr;
+    path
+      ..lineTo(a.dx, a.dy)
+      ..quadraticBezierTo(cur.dx, cur.dy, b.dx, b.dy);
+  }
+  path.lineTo(pts.last.dx, pts.last.dy);
+  return path;
+}
+
+/// Routes an arrow from [a] (parent) to [b] (child) with a single 90 degree
+/// bend. A pinned end ([fromAnchor] / [toAnchor]) fixes that end point and,
+/// when it is an edge middle, the direction the arrow leaves / enters in.
+/// [firstVertical] forces which way the first segment runs (the two possible
+/// bends are the opposite corners of the rectangle between the end points);
+/// null picks it automatically. [mirror] takes the opposite default route
+/// (see [mirroredLinks]); it only affects ends that are not pinned.
+LinkRoute routeLink(
+  Rect a,
+  Rect b, {
+  Anchor? fromAnchor,
+  Anchor? toAnchor,
+  bool? firstVertical,
+  bool mirror = false,
+}) {
+  final auto = _auto(a, b, mirror: mirror);
+  final p0 = fromAnchor != null ? anchorPoint(a, fromAnchor) : auto.p0;
+  final p1 = toAnchor != null ? anchorPoint(b, toAnchor) : auto.p1;
+
+  final bool vertical;
+  if (firstVertical != null) {
+    vertical = firstVertical;
+  } else if (fromAnchor == null && toAnchor == null) {
+    vertical = auto.vertical;
+  } else {
+    final leavesSideways = _onSideEdge(fromAnchor);
+    final entersSideways = _onSideEdge(toAnchor);
+    if (leavesSideways != null) {
+      vertical = !leavesSideways;
+    } else if (entersSideways != null) {
+      vertical = entersSideways;
+    } else {
+      vertical = (p1.dy - p0.dy).abs() > (p1.dx - p0.dx).abs();
+    }
+  }
+
+  final corner = vertical ? Offset(p0.dx, p1.dy) : Offset(p1.dx, p0.dy);
+
+  // Drop repeated points so zero-length segments do not confuse the corner.
+  final clean = <Offset>[p0];
+  for (final p in [corner, p1]) {
+    if ((p - clean.last).distance > 0.01) clean.add(p);
+  }
+  if (clean.length == 1) clean.add(p0 + const Offset(1, 0));
+
+  return LinkRoute(
+    path: _rounded(clean, 6),
+    start: p0,
+    end: p1,
+    dir: _unit(clean.last - clean[clean.length - 2]),
+    corner: corner,
+    vertical: vertical,
   );
 }
 
-LinkRoute _straight(Rect a, Rect b) {
-  if (b.left >= a.right) {
-    return _line(Offset(a.right, a.center.dy), Offset(b.left, b.center.dy));
+/// Ids of the unpinned arrows that must take the mirrored default route
+/// because an earlier arrow between the same two boxes (in either direction)
+/// already lies on their normal one. This keeps a second arrow, or a reverse
+/// arrow, from being drawn on top of the first. Derived from the arrows'
+/// order and the current box positions; nothing is stored.
+Map<String, bool> mirroredLinks(
+  List<ArrowLink> links,
+  Map<String, Rect> rects,
+) {
+  String f(Offset o) => '${o.dx.round()},${o.dy.round()}';
+  // Direction-independent description of the drawn polyline.
+  String sig(LinkRoute r) {
+    final pts = {f(r.start), f(r.end), f(r.corner)}.toList()..sort();
+    return pts.join('|');
   }
-  if (b.right <= a.left) {
-    return _line(Offset(a.left, a.center.dy), Offset(b.right, b.center.dy));
+
+  final used = <String, Set<String>>{};
+  final out = <String, bool>{};
+  for (final l in links) {
+    final a = rects[l.from], b = rects[l.to];
+    if (a == null || b == null) continue;
+    final key = l.from.compareTo(l.to) < 0
+        ? '${l.from}|${l.to}'
+        : '${l.to}|${l.from}';
+    final taken = used.putIfAbsent(key, () => {});
+    LinkRoute route(bool mirror) => routeLink(
+      a,
+      b,
+      fromAnchor: l.fromAnchor,
+      toAnchor: l.toAnchor,
+      firstVertical: l.firstVertical,
+      mirror: mirror,
+    );
+    final normal = route(false);
+    final pinned = l.fromAnchor != null || l.toAnchor != null;
+    if (pinned || !taken.contains(sig(normal))) {
+      taken.add(sig(normal));
+      continue;
+    }
+    final mirrored = route(true);
+    if (!taken.contains(sig(mirrored))) {
+      taken.add(sig(mirrored));
+      out[l.id] = true;
+    }
   }
-  return _vertical(a, b);
+  return out;
 }
 
-LinkRoute _curve(Rect a, Rect b) {
-  final Offset p0, p1;
-  if (b.left >= a.right) {
-    p0 = Offset(a.right, a.center.dy);
-    p1 = Offset(b.left, b.center.dy);
-  } else if (b.right <= a.left) {
-    p0 = Offset(a.left, a.center.dy);
-    p1 = Offset(b.right, b.center.dy);
-  } else {
-    return _vertical(a, b);
-  }
-  final mx = (p0.dx + p1.dx) / 2;
-  final path = Path()
-    ..moveTo(p0.dx, p0.dy)
-    ..cubicTo(mx, p0.dy, mx, p1.dy, p1.dx, p1.dy);
-  return LinkRoute(path, p1, Offset(p1.dx >= p0.dx ? 1 : -1, 0));
-}
+/// The point on [r] that [a] refers to.
+Offset anchorPoint(Rect r, Anchor a) =>
+    Offset(r.left + a.ax * r.width, r.top + a.ay * r.height);
 
-/// Routes an arrow from [a] (parent) to [b] (child), following the same
-/// conventions as the schema renderer: elbow = down the parent's left edge
-/// then across, straight, vertical, curve. When a kind does not suit the
-/// relative position of the two boxes (e.g. an elbow to a box that is not
-/// below the parent) it falls back to a straight line.
-LinkRoute routeLink(Rect a, Rect b, LinkKind kind, {double dx = 10}) {
-  switch (kind) {
-    case LinkKind.elbow:
-      final x = a.left + dx;
-      if (b.top >= a.bottom + 4 && b.left > x + 2) {
-        final y = b.center.dy;
-        final path = Path()
-          ..moveTo(x, a.bottom)
-          ..lineTo(x, y - 4)
-          ..quadraticBezierTo(x, y, x + 4, y)
-          ..lineTo(b.left, y);
-        return LinkRoute(path, Offset(b.left, y), const Offset(1, 0));
-      }
-      return _straight(a, b);
-    case LinkKind.straight:
-      return _straight(a, b);
-    case LinkKind.vertical:
-      return _vertical(a, b);
-    case LinkKind.curve:
-      return _curve(a, b);
+/// The eight snap points of a box: four corners and four edge middles.
+const List<Anchor> kSnapAnchors = [
+  Anchor(0, 0),
+  Anchor(0.5, 0),
+  Anchor(1, 0),
+  Anchor(1, 0.5),
+  Anchor(1, 1),
+  Anchor(0.5, 1),
+  Anchor(0, 1),
+  Anchor(0, 0.5),
+];
+
+/// Strokes [path] with dashes.
+void paintDashed(Canvas canvas, Path path, Paint paint) {
+  const dash = 6.0, gap = 4.0;
+  for (final m in path.computeMetrics()) {
+    for (var d = 0.0; d < m.length; d += dash + gap) {
+      canvas.drawPath(m.extractPath(d, math.min(d + dash, m.length)), paint);
+    }
   }
 }
 
