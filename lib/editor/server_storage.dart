@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
 
 /// Default Targetprocess instance; override with the TP_BASE_URL environment
 /// variable.
@@ -139,26 +140,22 @@ class ServerStorage {
   }
 
   Future<Object?> _request(String method, Uri uri, {Object? body}) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
+    final client = http.Client();
     try {
-      final req = await client.openUrl(method, uri).timeout(_timeout);
-      req.headers
-        ..set(HttpHeaders.authorizationHeader, 'Bearer $token')
-        ..set(HttpHeaders.acceptHeader, 'application/json');
+      final req = http.Request(method, uri)
+        ..headers['Authorization'] = 'Bearer $token'
+        ..headers['Accept'] = 'application/json';
       if (body != null) {
-        req.headers.contentType = ContentType.json;
-        req.add(utf8.encode(jsonEncode(body)));
+        req.headers['Content-Type'] = 'application/json';
+        req.body = jsonEncode(body);
       }
-      final res = await req.close().timeout(_timeout);
-      final text = await res.transform(utf8.decoder).join().timeout(_timeout);
+      final res = await http.Response.fromStream(
+        await client.send(req).timeout(_timeout),
+      ).timeout(_timeout);
+      final text = utf8.decode(res.bodyBytes, allowMalformed: true);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw ServerStorageException(
-          _describe(
-            res.statusCode,
-            text,
-            res.headers.value(HttpHeaders.wwwAuthenticateHeader),
-          ),
+          _describe(res.statusCode, text, res.headers['www-authenticate']),
           statusCode: res.statusCode,
         );
       }
@@ -168,14 +165,12 @@ class ServerStorage {
       } on FormatException {
         throw ServerStorageException('The server sent an unreadable reply.');
       }
-    } on SocketException catch (e) {
+    } on http.ClientException catch (e) {
       throw ServerStorageException('Could not reach the server: ${e.message}');
-    } on HandshakeException {
-      throw ServerStorageException('Secure connection to the server failed.');
     } on TimeoutException {
       throw ServerStorageException('The server did not answer in time.');
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 

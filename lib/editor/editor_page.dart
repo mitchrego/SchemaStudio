@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -167,6 +168,7 @@ class _EditorPageState extends State<EditorPage> {
   final String _serverUrl = _fromEnv('TP_BASE_URL') ?? defaultServerUrl;
 
   static String? _fromEnv(String name) {
+    if (kIsWeb) return null; // browsers have no environment variables
     final v = Platform.environment[name]?.trim();
     return v == null || v.isEmpty ? null : v;
   }
